@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "comments": {
+    "useAi": true
+  },
+  "pressMapping": [
+    { "name": "1号機", "monthlyLabel": "1号機", "dailyLabel": ["1号機", "FFG1"] },
+    { "name": "2号機", "monthlyLabel": "2号機", "dailyLabel": "FFG2号" },
+    { "name": "エボル", "monthlyLabel": "エボル", "dailyLabel": "EVOLエボル", "enabled": false },
+    { "name": "コルゲート", "monthlyLabel": "コルゲート", "dailyLabel": null, "enabled": false }
+  ],
+  "thresholds": {
+    "speed": {
+      "goodFromPercent": 3,
+      "needsAttentionBelowPercent": -3
+    },
+    "loss": {
+      "goodAtOrBelowPercent": -10,
+      "needsAttentionAbovePercent": 10,
+      "toBeCheckedAbovePercent": 25
+    }
+  },
+  "metricDirections": {
+    "speed": "higher_is_better",
+    "loss": "lower_is_better",
+    "productionCount": "higher_is_better"
+  },
+  "validation": {
+    "excludeSpeedAtOrBelow": 0,
+    "maxLossRatePercent": 100
+  },
+  "averaging": {
+    "minDaysForConfidentComparison": 3
+  },
+  "files": {
+    "monthlyNamePattern": "*monthly*.*",
+    "dailyNamePattern": "*daily*.*"
+  },
+  "watch": {
+    "intervalSeconds": 10
+  },
+  "commentStyle": {
+    "tone": "positive, prompts action, never blames the shop floor",
+    "maxShortCommentCharacters": 30,
+    "maxSentences": 2
+  },
+  "api": {
+    "defaultModel": "claude-haiku-5-5",
+    "maxRetries": 2,
+    "retryDelayMs": 1000,
+    "timeoutMs": 10000
+  },
+  "fallbackPhrases": {
+    "speed_good": "よくスピード出てるよ、このままいこう",
+    "speed_on_par": "スピードは今月平均なみ。この調子でいこう",
+    "speed_needs_attention": "今日はスピードが少し落ちてるよ。様子を確認してみよう",
+    "loss_good": "ロス少なめでいい感じだよ、その調子",
+    "loss_needs_attention": "ちょっとロスが多めだよ。確認して、注意していこう",
+    "overall_good": "今日は全体に調子がいいよ。この調子でいこう",
+    "overall_attention_present": "スピードはいいけど、ロスが気になる日だよ。ロスの確認をお願い"
+  }
+}

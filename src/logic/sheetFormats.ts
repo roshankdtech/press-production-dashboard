@@ -1,0 +1,198 @@
+import type { PressMapping } from '../types/config'
+import type { DailyRecord } from '../types/records'
+import type { ImportResult } from './importFile'
+
+/**
+ * Real export layouts (WP2).
+ * - Monthly sheet: one wide sheet. Each press has a section starting with its name in column A.
+ *   Days run across the columns; the day numbers are on the row labelled "項目".
+ *   Upper row of each metric = daily value. The lower row (cumulative) is ignored.
+ * - Daily file: one row per process. Columns include 工程 (process name), 製造数, 平均速度, ロス率.
+ *   The file has no date, so the date is supplied by the caller.
+ */
+
+export type Cell = string | number | null | undefined
+export type Rows = Cell[][]
+
+/** Lower-case-free normalisation: full-width/half-width folded, whitespace removed. */
+export function norm(value: Cell): string {
+  const text = value === null || value === undefined ? '' : String(value)
+  return text.normalize('NFKC').replace(/\s+/g, '')
+}
+
+/** Reads a time such as "10:59" or "1:05:00" as minutes. Returns null for anything else. */
+export function toMinutes(value: Cell): number | null {
+  if (value === null || value === undefined) return null
+  const match = String(value).trim().match(/^(\d+):(\d{2})(?::(\d{2}))?$/)
+  if (!match) return null
+  const [, hours, minutes, seconds] = match
+  return Number(hours) * 60 + Number(minutes) + (seconds ? Number(seconds) / 60 : 0)
+}
+
+/** Reads a number from a cell. Handles commas and trailing spaces. Returns null for anything else. */
+export function toNum(value: Cell): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (value === null || value === undefined) return null
+  const text = String(value).replace(/[,\s%]/g, '')
+  if (text === '') return null
+  const number = Number(text)
+  return Number.isFinite(number) ? number : null
+}
+
+export type Layout = 'monthly' | 'daily' | 'generic'
+
+/** All daily process names for a press, normalised for matching. */
+export function dailyLabels(item: PressMapping): string[] {
+  const labels = Array.isArray(item.dailyLabel) ? item.dailyLabel : item.dailyLabel ? [item.dailyLabel] : []
+  return labels.map((label) => norm(label))
+}
+
+/** Works out which layout a sheet uses. */
+export function detectLayout(rows: Rows): Layout {
+  // Same normalisation as the cell values, so the ㎡ in the label matches.
+  const productionLabel = norm('生産㎡/時間')
+  const hasMonthly =
+    rows.some((r) => norm(r[1]) === '項目') && rows.some((r) => norm(r[1]).startsWith(productionLabel))
+  if (hasMonthly) return 'monthly'
+  const hasDaily = rows.some((r) => r.some((c) => norm(c) === '平均速度'))
+  if (hasDaily) return 'daily'
+  return 'generic'
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+/** Parses the wide monthly sheet into one record per press per day. */
+export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName: string): ImportResult {
+  const errors: string[] = []
+  const records: DailyRecord[] = []
+
+  const headerIndex = rows.findIndex((r) => norm(r[1]) === '項目')
+  if (headerIndex < 0) {
+    return { fileName, records, errors: ['Monthly sheet: the "項目" header row was not found.'] }
+  }
+
+  // Year and month: "2026" and "11月" in column B near the top.
+  let year: string | null = null
+  let month: string | null = null
+  for (const row of rows.slice(0, 20)) {
+    const cell = norm(row[1])
+    if (year === null && /^\d{4}$/.test(cell)) year = cell
+    const m = cell.match(/^(\d{1,2})月$/)
+    if (month === null && m) month = pad(Number(m[1]))
+  }
+  if (year === null || month === null) {
+    return { fileName, records, errors: ['Monthly sheet: year and month were not found.'] }
+  }
+
+  // Day columns: integers 1–31 in the header row, from column D onwards.
+  const dayColumns = new Map<number, number>()
+  rows[headerIndex].forEach((cell, column) => {
+    if (column < 3) return
+    const day = toNum(cell)
+    if (day !== null && Number.isInteger(day) && day >= 1 && day <= 31) {
+      dayColumns.set(column, day)
+    }
+  })
+
+  for (const item of mapping) {
+    if (!item.monthlyLabel) continue
+    const label = norm(item.monthlyLabel)
+    const start = rows.findIndex((r) => norm(r[0]) === label)
+    if (start < 0) {
+      errors.push(`Monthly sheet: section "${item.monthlyLabel}" not found.`)
+      continue
+    }
+    // The section runs until the next labelled row in column A.
+    let end = start + 1
+    while (end < rows.length && norm(rows[end][0]) === '') end++
+    const section = rows.slice(start, end)
+
+    const speedRow =
+      section.find((r) => norm(r[1]).startsWith('操業速度')) ??
+      section.find((r) => norm(r[1]).startsWith('運転速度'))
+    const lossRow = section.find((r) => norm(r[1]) === 'ロス(%)')
+    // Operating time (分). Only some sections have this row; others get null.
+    const operatingRow = section.find((r) => norm(r[1]) === norm('運転時間(分)'))
+
+    for (const [column, day] of dayColumns) {
+      const speed = speedRow ? toNum(speedRow[column]) : null
+      const loss = lossRow ? toNum(lossRow[column]) : null
+      const operatingMinutes = operatingRow ? toNum(operatingRow[column]) : null
+      if (speed === null && loss === null && operatingMinutes === null) continue
+      records.push({
+        date: `${year}-${month}-${pad(day)}`,
+        press: item.name,
+        speed,
+        lossRatePercent: loss,
+        productionCount: null,
+        operatingMinutes,
+      })
+    }
+  }
+
+  return { fileName, records, errors }
+}
+
+/** Parses the daily process file. The date is not in the file, so the caller supplies it. */
+export function parseDailySheet(
+  rows: Rows,
+  mapping: PressMapping[],
+  dailyDate: string,
+  fileName: string,
+): ImportResult {
+  const errors: string[] = []
+  const headerIndex = rows.findIndex((r) => r.some((c) => norm(c) === '平均速度'))
+  if (headerIndex < 0) {
+    return { fileName, records: [], errors: ['Daily file: the header row was not found.'] }
+  }
+
+  const header = rows[headerIndex].map((c) => norm(c))
+  const col = {
+    process: header.indexOf('工程'),
+    count: header.indexOf('製造数'),
+    speed: header.indexOf('平均速度'),
+    loss: header.indexOf('ロス率'),
+    // 工数 is read as operating time (assumed; to be confirmed).
+    operating: header.indexOf('工数'),
+  }
+  // Operating time is optional; the other columns are required.
+  const missing = Object.entries(col)
+    .filter(([name, index]) => index < 0 && name !== 'operating')
+    .map(([name]) => name)
+  if (missing.length > 0) {
+    return { fileName, records: [], errors: [`Daily file: missing column(s): ${missing.join(', ')}`] }
+  }
+
+  // Later rows for the same press replace earlier ones.
+  const byPress = new Map<string, DailyRecord>()
+  for (const row of rows.slice(headerIndex + 1)) {
+    const processName = norm(row[col.process])
+    if (processName === '') continue
+    const count = toNum(row[col.count])
+    if (count === null || count <= 0) continue
+
+    const item = mapping.find((m) => dailyLabels(m).includes(processName))
+    if (!item) continue
+
+    byPress.set(item.name, {
+      date: dailyDate,
+      press: item.name,
+      speed: toNum(row[col.speed]),
+      lossRatePercent: toNum(row[col.loss]),
+      productionCount: count,
+      operatingMinutes: col.operating >= 0 ? toMinutes(row[col.operating]) : null,
+    })
+  }
+
+  if (byPress.size === 0) {
+    const found = [...new Set(rows.slice(headerIndex + 1).map((r) => String(r[col.process] ?? '').trim()))]
+      .filter((name) => name !== '')
+    const expected = mapping.flatMap((m) => dailyLabels(m))
+    errors.push(
+      `Daily file: no rows matched the press mapping. Processes in file: ${found.join(', ') || 'none'}. Mapping expects: ${expected.join(', ') || 'none'}.`,
+    )
+  }
+  return { fileName, records: [...byPress.values()], errors }
+}
