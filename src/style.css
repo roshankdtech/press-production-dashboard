@@ -1,30 +1,31 @@
 @import "tailwindcss";
 
+/*
+ * Dark look for the signed-in pages, matching the login page.
+ * Gray text and gray surfaces are remapped here. "text-white" is kept as it is,
+ * so white text on blue buttons stays white.
+ */
+:root {
+  --color-gray-50: #172033;
+  --color-gray-100: #1e293b;
+  --color-gray-200: #263248;
+  --color-gray-300: #334155;
+  --color-gray-400: #475569;
+  --color-gray-500: #94a3b8;
+  --color-gray-600: #cbd5e1;
+  --color-gray-700: #d6dee9;
+  --color-gray-800: #f1f5f9;
+  --color-gray-900: #f8fafc;
+}
+
+/* Cards and panels that use plain white become dark slate. */
+.bg-white {
+  background-color: #1e293b;
+}
+
 body {
-  @apply bg-white text-gray-800 antialiased;
+  @apply bg-slate-950 text-gray-800 antialiased;
   /* Source Sans 3 for Latin text; Noto Sans JP for Japanese characters. */
   font-family: "Source Sans 3", "Noto Sans JP", system-ui, sans-serif;
-}
-
-/*
- * Dark mode. The page gets the class "dark" on <html> (see App.vue).
- * Tailwind colour utilities read these theme variables, so the gray and white
- * classes used across the app switch with it.
- */
-:root.dark {
-  --color-white: #1c1b19;
-  --color-gray-50: #232220;
-  --color-gray-100: #161512;
-  --color-gray-200: #3a3731;
-  --color-gray-300: #4a463e;
-  --color-gray-400: #6b665b;
-  --color-gray-500: #8a8478;
-  --color-gray-600: #b3ada0;
-  --color-gray-700: #d9d4c7;
-  --color-gray-800: #f1efe8;
-  --color-gray-900: #faf9f5;
-}
-
-:root.dark body {
   color-scheme: dark;
 }

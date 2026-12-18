@@ -53,6 +53,8 @@ export interface AppConfig {
     /** Fewer days than this shows a cautious-comparison warning. */
     minDaysForConfidentComparison: number
   }
+  /** Warning when the results are older than this (task 4.3). */
+  freshness?: { maxAgeHours: number }
   watch: {
     /** How often the watched folder is checked for changed files (seconds). */
     intervalSeconds: number

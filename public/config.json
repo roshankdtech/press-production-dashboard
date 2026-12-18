@@ -33,11 +33,14 @@
     "minDaysForConfidentComparison": 3
   },
   "files": {
-    "monthlyNamePattern": "*monthly*.*",
-    "dailyNamePattern": "*daily*.*"
+    "monthlyNamePattern": "*",
+    "dailyNamePattern": "*"
   },
   "watch": {
     "intervalSeconds": 10
+  },
+  "freshness": {
+    "maxAgeHours": 26
   },
   "commentStyle": {
     "tone": "positive, prompts action, never blames the shop floor",

@@ -1,34 +1,58 @@
 <script setup lang="ts">
 import { t } from '../logic/i18n'
-import { computed, ref, watch } from 'vue'
-import type { HistoryEntry } from '../logic/historyStore'
-import { historyToCsv } from '../logic/historyStore'
+import { computed, ref } from 'vue'
+import type { HistoryEntry, HistoryPress } from '../logic/historyStore'
+import { comparisonCsv } from '../logic/historyStore'
 import { formatDiff, formatValue } from '../logic/format'
-import { judgmentStyle, overallStyle } from '../logic/judgmentStyle'
+import { judgmentStyle } from '../logic/judgmentStyle'
 import JudgmentBadge from './JudgmentBadge.vue'
 
-const props = defineProps<{
-  entries: HistoryEntry[]
-}>()
+const props = defineProps<{ entries: HistoryEntry[] }>()
 
-const selectedDate = ref('')
+/** The dates typed in the boxes. The list changes only when Search is pressed. */
+const fromDate = ref('')
+const toDate = ref('')
+const applied = ref({ from: '', to: '' })
 
-// Default to the newest saved date, and move off a date that no longer exists.
-watch(
-  () => props.entries,
-  (entries) => {
-    if (!entries.some((e) => e.date === selectedDate.value)) {
-      selectedDate.value = entries[0]?.date ?? ''
-    }
-  },
-  { immediate: true },
+function search(): void {
+  applied.value = { from: fromDate.value, to: toDate.value }
+}
+
+function clearRange(): void {
+  fromDate.value = ''
+  toDate.value = ''
+  applied.value = { from: '', to: '' }
+}
+
+function inRange(date: string): boolean {
+  const { from, to } = applied.value
+  return (!from || date >= from) && (!to || date <= to)
+}
+
+/** Entries in the chosen range, latest date first. */
+const shownEntries = computed(() =>
+  props.entries
+    .filter((e) => inRange(e.date))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
 )
 
-const selected = computed(() => props.entries.find((e) => e.date === selectedDate.value) ?? null)
+/** Only complete speed and loss comparisons, the same rule as the dashboard. No press names. */
+function isComplete(p: HistoryPress): boolean {
+  return p.speedToday !== null && p.speedAverage !== null && p.lossToday !== null && p.lossAverage !== null
+}
+
+interface Row {
+  date: string
+  press: HistoryPress
+}
+
+const rows = computed<Row[]>(() =>
+  shownEntries.value.flatMap((e) => e.presses.filter(isComplete).map((press) => ({ date: e.date, press }))),
+)
 
 function exportCsv() {
-  // BOM at the start so Excel opens the Japanese text correctly.
-  const blob = new Blob(['﻿' + historyToCsv(props.entries)], { type: 'text/csv;charset=utf-8' })
+  // BOM at the start so Excel opens the Japanese text correctly. Exports the rows shown.
+  const blob = new Blob(['﻿' + comparisonCsv(shownEntries.value)], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -39,20 +63,47 @@ function exportCsv() {
 </script>
 
 <template>
-  <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-200" :aria-label="t('history.title')">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-lg font-bold">{{ t('history.title') }}</h2>
-      <div class="flex flex-wrap items-center gap-3">
-        <input
-          v-model="selectedDate"
-          type="date"
-          class="rounded border border-gray-300 px-3 py-2 text-sm"
-          :aria-label="t('history.selectDate')"
-        />
+  <section class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-700" :aria-label="t('history.title')">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <h2 class="text-2xl font-bold">{{ t('history.title') }}</h2>
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="text-sm font-semibold text-slate-200">
+          {{ t('history.from') }}
+          <input
+            v-model="fromDate"
+            type="date"
+            class="mt-1 block rounded border border-slate-500 bg-slate-900 px-3 py-2 text-base text-slate-100 [color-scheme:dark]"
+            data-testid="history-from"
+          />
+        </label>
+        <label class="text-sm font-semibold text-slate-200">
+          {{ t('history.to') }}
+          <input
+            v-model="toDate"
+            type="date"
+            class="mt-1 block rounded border border-slate-500 bg-slate-900 px-3 py-2 text-base text-slate-100 [color-scheme:dark]"
+            data-testid="history-to"
+          />
+        </label>
         <button
           type="button"
-          class="rounded bg-gray-800 px-3 py-2 text-sm font-semibold text-white hover:bg-gray-700 disabled:bg-gray-400"
-          :disabled="entries.length === 0"
+          class="rounded bg-blue-600 px-4 py-2 text-base font-semibold text-white shadow-sm hover:bg-blue-500"
+          data-testid="history-search"
+          @click="search"
+        >
+          {{ t('history.search') }}
+        </button>
+        <button
+          type="button"
+          class="rounded border border-slate-500 bg-slate-700 px-4 py-2 text-base text-slate-100 hover:bg-slate-600"
+          @click="clearRange"
+        >
+          {{ t('history.clear') }}
+        </button>
+        <button
+          type="button"
+          class="rounded bg-blue-600 px-4 py-2 text-base font-semibold text-white shadow-sm hover:bg-blue-500 disabled:bg-slate-600 disabled:text-slate-300"
+          :disabled="rows.length === 0"
           @click="exportCsv"
         >
           {{ t('history.export') }}
@@ -60,56 +111,47 @@ function exportCsv() {
       </div>
     </div>
 
-    <!-- WP7.4: storage warning -->
+    <!-- Storage warning -->
     <p class="mt-3 rounded bg-yellow-50 p-3 text-sm text-yellow-900 ring-1 ring-yellow-300">
       {{ t('history.warning') }}
     </p>
 
-    <p v-if="entries.length === 0" class="mt-4 text-sm text-gray-600">{{ t('history.none') }}</p>
+    <p v-if="entries.length === 0" class="mt-4 text-sm text-slate-300">{{ t('history.none') }}</p>
+    <p v-else-if="rows.length === 0" class="mt-4 text-sm text-slate-300" data-testid="history-empty">{{ t('history.noMatch') }}</p>
 
-    <p v-else-if="!selected" class="mt-4 text-sm text-gray-600">{{ t('history.noDate') }}</p>
-
-    <div v-else class="mt-4">
-      <p class="text-sm text-gray-600">
-        {{ t('history.saved', { time: selected.savedAt.replace('T', ' ').slice(0, 16), status: selected.status }) }}
-      </p>
-
-      <p v-if="selected.presses.length === 0" class="mt-3 text-gray-700">
-        {{ t('history.noDayData') }}
-      </p>
-
-      <div v-else class="mt-3 overflow-x-auto">
-        <table class="min-w-full text-left text-sm">
-          <thead class="border-b text-gray-600">
-            <tr>
-              <th class="py-2 pr-4 font-semibold">{{ t('history.press') }}</th>
-              <th class="py-2 pr-4 font-semibold">{{ t('history.overall') }}</th>
-              <th class="py-2 pr-4 font-semibold">{{ t('history.speedCol') }}</th>
-              <th class="py-2 pr-4 font-semibold">{{ t('history.lossCol') }}</th>
-              <th class="py-2 font-semibold">{{ t('history.comment') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in selected.presses" :key="p.press" class="border-b align-top">
-              <td class="py-2 pr-4 font-semibold">{{ p.press }}</td>
-              <td class="py-2 pr-4">
-                <JudgmentBadge :style="overallStyle(p.overall)" />
-              </td>
-              <td class="py-2 pr-4 tabular-nums">
-                {{ formatValue(p.speedToday) }} / {{ formatValue(p.speedAverage) }} /
-                {{ formatDiff(p.speedDiffPercent) }}
-                <JudgmentBadge :style="judgmentStyle(p.speedJudgment)" class="ml-1" />
-              </td>
-              <td class="py-2 pr-4 tabular-nums">
-                {{ formatValue(p.lossToday) }} / {{ formatValue(p.lossAverage) }} /
-                {{ formatDiff(p.lossDiffPercent) }}
-                <JudgmentBadge :style="judgmentStyle(p.lossJudgment)" class="ml-1" />
-              </td>
-              <td class="py-2">{{ p.comment ?? '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+    <div v-else class="mt-3 overflow-x-auto">
+      <table class="min-w-full whitespace-nowrap text-left text-sm" data-testid="history-table">
+        <thead class="border-b border-slate-600 text-slate-300">
+          <tr>
+            <th class="py-2 pr-4 font-semibold">{{ t('history.dateCol') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.speed') }}: {{ t('metric.today') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.average') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
+            <th class="py-2 pr-6 font-semibold">{{ t('compare.result') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.loss') }}: {{ t('metric.today') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.average') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
+            <th class="py-2 font-semibold">{{ t('compare.result') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, index) in rows" :key="index" class="border-b border-slate-700">
+            <td class="py-2 pr-4 font-semibold">{{ row.date }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedToday) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedAverage) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.speedDiffPercent) }}</td>
+            <td class="py-2 pr-6">
+              <JudgmentBadge :style="judgmentStyle(row.press.speedJudgment)" />
+            </td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.lossToday) }}%</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.lossAverage) }}%</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.lossDiffPercent) }}</td>
+            <td class="py-2">
+              <JudgmentBadge :style="judgmentStyle(row.press.lossJudgment)" />
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </section>
 </template>

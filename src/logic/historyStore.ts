@@ -20,6 +20,9 @@ export interface HistoryPress {
   lossDiffPercent: number | null
   lossJudgment: Judgment
   comment: string | null
+  /** Speed and loss comments, shown in their own boxes. */
+  speedComment: string | null
+  lossComment: string | null
 }
 
 export interface HistoryEntry {
@@ -54,6 +57,8 @@ export function entryFromView(view: DashboardView, savedAt: string): HistoryEntr
       lossDiffPercent: p.judgment.loss.diffPercent,
       lossJudgment: p.judgment.loss.judgment,
       comment: p.mainComment,
+      speedComment: p.comments.speed ?? null,
+      lossComment: p.comments.loss ?? null,
     })),
   }
 }
@@ -156,6 +161,61 @@ export function historyToCsv(entries: HistoryEntry[]): string {
           p.comment,
           entry.savedAt,
           entry.status,
+        ]
+          .map(csvCell)
+          .join(','),
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
+/** Japanese words for the judgments in the CSV file, independent of the screen language. */
+const JUDGMENT_JA: Record<string, string> = {
+  good: '良好',
+  on_par: '平均なみ',
+  needs_attention: '注意',
+  to_be_checked: '要確認',
+  data_under_review: 'データ確認中',
+}
+
+function round2(value: number | null): number | null {
+  return value === null ? null : Math.round(value * 100) / 100
+}
+
+/**
+ * CSV of the comparisons shown on the screen: one line per complete speed and loss comparison,
+ * with Japanese headings and no press names. Use a BOM when writing the file so Excel reads Japanese.
+ */
+export function comparisonCsv(entries: HistoryEntry[]): string {
+  const header = [
+    '日付',
+    'スピード 本日 (m/分)',
+    'スピード 月平均 (m/分)',
+    'スピード 差 (%)',
+    'スピード 判定',
+    'ロス 本日 (%)',
+    'ロス 月平均 (%)',
+    'ロス 差 (%)',
+    'ロス 判定',
+    '保存日時',
+  ]
+  const lines: string[] = [header.map(csvCell).join(',')]
+  for (const entry of entries) {
+    for (const p of entry.presses) {
+      if (p.speedToday === null || p.speedAverage === null || p.lossToday === null || p.lossAverage === null) continue
+      lines.push(
+        [
+          entry.date,
+          round2(p.speedToday),
+          round2(p.speedAverage),
+          round2(p.speedDiffPercent),
+          JUDGMENT_JA[p.speedJudgment] ?? p.speedJudgment,
+          round2(p.lossToday),
+          round2(p.lossAverage),
+          round2(p.lossDiffPercent),
+          JUDGMENT_JA[p.lossJudgment] ?? p.lossJudgment,
+          entry.savedAt.replace('T', ' ').slice(0, 16),
         ]
           .map(csvCell)
           .join(','),

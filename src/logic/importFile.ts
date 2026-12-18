@@ -4,6 +4,7 @@ import type { PressMapping } from '../types/config'
 import type { DailyRecord } from '../types/records'
 import {
   detectLayout,
+  monthOfSheet,
   parseDailySheet,
   parseMonthlySheet,
   toMinutes,
@@ -33,7 +34,8 @@ export interface ParseOptions {
   /** Maps monthly section names and daily process names to press names (config.json). */
   pressMapping: PressMapping[]
   /** Date for the daily file, which has no date column. YYYY-MM-DD. */
-  dailyDate: string
+  /** Date for the daily file's rows. Null means use the date the file was saved (any date works). */
+  dailyDate: string | null
 }
 
 type Field = 'date' | 'press' | 'speed' | 'lossRatePercent' | 'productionCount' | 'operatingMinutes'
@@ -162,6 +164,22 @@ function rowsToObjects(rows: Rows): Record<string, unknown>[] {
     .map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? null])))
 }
 
+/**
+ * The workbook sheet for the current month (for example 2026-12). A monthly workbook may hold
+ * one sheet per month. If no sheet is for the current month, the last sheet is used, since
+ * that is the latest month in the file.
+ */
+export function pickSheet(workbook: XLSX.WorkBook, now: Date): string | null {
+  const target = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  for (const name of workbook.SheetNames) {
+    const sheet = workbook.Sheets[name]
+    if (!sheet) continue
+    const rows = XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, defval: null, raw: true })
+    if (monthOfSheet(rows) === target) return name
+  }
+  return workbook.SheetNames[workbook.SheetNames.length - 1] ?? null
+}
+
 /** Reads a CSV or Excel file selected by the user, detecting its layout. */
 export async function parseFile(file: File, options: ParseOptions): Promise<ImportResult> {
   const name = file.name.toLowerCase()
@@ -172,11 +190,12 @@ export async function parseFile(file: File, options: ParseOptions): Promise<Impo
       rows = (Papa.parse<string[]>(text, { header: false, skipEmptyLines: false }).data ?? []) as Rows
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
-      if (!firstSheet) {
+      const sheetName = pickSheet(workbook, new Date())
+      const sheet = sheetName ? workbook.Sheets[sheetName] : undefined
+      if (!sheet) {
         return { fileName: file.name, records: [], errors: ['The workbook has no sheets.'] }
       }
-      rows = XLSX.utils.sheet_to_json<Cell[]>(firstSheet, { header: 1, defval: null, raw: true })
+      rows = XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, defval: null, raw: true })
     } else {
       return {
         fileName: file.name,
@@ -191,7 +210,7 @@ export async function parseFile(file: File, options: ParseOptions): Promise<Impo
         return { ...parseMonthlySheet(rows, options.pressMapping, file.name), kind: layout }
       case 'daily':
         return {
-          ...parseDailySheet(rows, options.pressMapping, options.dailyDate, file.name),
+          ...parseDailySheet(rows, options.pressMapping, options.dailyDate ?? dateFromFile(file), file.name),
           kind: layout,
         }
       default:
@@ -234,6 +253,13 @@ export function pickLatest(files: LoadedFile[]): LoadedFile | null {
 }
 
 /** Latest date in a set of records, or null when there are none. */
+/** Local date (YYYY-MM-DD) of when the file was last saved. */
+export function dateFromFile(file: File): string {
+  const d = new Date(file.lastModified)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 export function latestDate(records: DailyRecord[]): string | null {
   if (records.length === 0) return null
   return records.reduce((latest, r) => (r.date > latest ? r.date : latest), records[0].date)

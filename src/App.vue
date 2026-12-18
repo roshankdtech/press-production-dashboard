@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   isFolderWatchSupported,
   listFiles,
@@ -8,31 +8,60 @@ import {
 } from './logic/folderWatch'
 import { chooseFolderFiles, type ParseCache } from './logic/folderFiles'
 import type { AppConfig } from './types/config'
+import defaultConfig from '../public/config.json'
 import { buildDashboard, type DashboardView } from './logic/dashboard'
 import { CommentCache } from './logic/commentCache'
 import { latestDate, mergeRecords, type ImportResult } from './logic/importFile'
 import { t, locale, localeTag, setLocale } from './logic/i18n'
-import { MODEL_OPTIONS } from './logic/models'
-import { entryFromView, loadHistory, saveHistoryEntry, type HistoryEntry } from './logic/historyStore'
+import { entryFromView, type HistoryEntry } from './logic/historyStore'
+import { viewFromEntry } from './logic/entryView'
+import { currentUserId, signOut } from './logic/remoteAuth'
+import { loadEntries, saveEntry } from './logic/remoteHistory'
 import { clearStoredSettings, type ApiSettings } from './logic/settingsStore'
-import PressCard from './components/PressCard.vue'
+import ComparisonTable from './components/ComparisonTable.vue'
 import SummaryPanel from './components/SummaryPanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import SettingsForm from './components/SettingsForm.vue'
+import { isStale, loadResults } from './logic/resultsFile'
 import { clearConfigOverride, loadConfigOverride, saveConfigOverride } from './logic/configStore'
-import { testConnection, type ConnectionResult } from './logic/connectionTest'
+import LoginPage from './components/LoginPage.vue'
+import { readRole, saveRole, type Role } from './logic/role'
 
 /** Sidebar pages. */
 type View = 'dashboard' | 'history' | 'settings' | 'about'
 
+/** Admins see every page. Users see only the dashboard (today's saved summary). */
 const views = computed<{ id: View; label: string }[]>(() => [
   { id: 'dashboard', label: t('nav.dashboard') },
-  { id: 'history', label: t('nav.history') },
-  { id: 'settings', label: t('nav.settings') },
-  { id: 'about', label: t('nav.about') },
+  ...(isAdmin.value ? [{ id: 'history' as View, label: t('nav.history') }] : []),
+  ...(isAdmin.value ? [{ id: 'settings' as View, label: t('nav.settings') }] : []),
+  ...(isAdmin.value ? [{ id: 'about' as View, label: t('nav.about') }] : []),
 ])
 
 const activeView = ref<View>('dashboard')
+
+/** Login: who is using the page. Null means the login screen is shown. No ID or password yet. */
+const role = ref<Role | null>(readRole())
+const isAdmin = computed(() => role.value === 'admin')
+
+function chooseRole(next: Role) {
+  role.value = next
+  saveRole(next)
+  activeView.value = 'dashboard'
+  if (next === 'user') {
+    void reloadHistory()
+    startUserPolling()
+  }
+}
+
+function logout() {
+  stopWatching()
+  stopUserPolling()
+  role.value = null
+  saveRole(null)
+  activeView.value = 'dashboard'
+  void signOut()
+}
 
 function navClass(id: View): string {
   const base = 'whitespace-nowrap rounded-lg border px-3 py-2 text-left text-sm transition hover:bg-amber-50'
@@ -41,8 +70,15 @@ function navClass(id: View): string {
     : `${base} border-transparent text-gray-700`
 }
 
+/**
+ * Default settings. The offline build has them built in, because browsers block
+ * reading config.json when the page is opened from disk.
+ */
 async function fetchDefaultConfig(): Promise<AppConfig> {
-  const response = await fetch('/config.json')
+  if (import.meta.env.MODE === 'offline') {
+    return JSON.parse(JSON.stringify(defaultConfig)) as AppConfig
+  }
+  const response = await fetch(`${import.meta.env.BASE_URL}config.json`)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return (await response.json()) as AppConfig
 }
@@ -64,29 +100,6 @@ async function onSettingsReset() {
   }
 }
 
-/** Light or dark theme. Remembered in this browser. */
-const THEME_KEY = 'press-comment-poc.theme'
-function readTheme(): boolean {
-  try {
-    return localStorage.getItem(THEME_KEY) === 'dark'
-  } catch {
-    return false
-  }
-}
-const darkMode = ref(readTheme())
-watch(
-  darkMode,
-  (dark) => {
-    document.documentElement.classList.toggle('dark', dark)
-    try {
-      localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light')
-    } catch {
-      // Storage blocked: the theme lasts until reload.
-    }
-  },
-  { immediate: true },
-)
-
 const cfg = ref<AppConfig | null>(null)
 const configError = ref<string | null>(null)
 
@@ -103,8 +116,82 @@ const today = ref<ImportResult | null>(null)
 const analyzed = ref(false)
 const view = ref<DashboardView | null>(null)
 
-/** Saved analyses, newest first (WP7). */
+/** Task 4.1: results written by the Mint import (results.json). Used when the file is next to the page. */
+const resultsView = ref<DashboardView | null>(null)
+const shownView = computed<DashboardView | null>(() => {
+  // Users see today's saved comparison, the same screen as the admin's results.
+  if (!isAdmin.value) return userView.value
+  return resultsView.value ?? (analyzed.value ? view.value : null)
+})
+let resultsTimer: number | undefined
+
+/** Current time, refreshed with each check, so the stale warning updates by itself. */
+const nowMs = ref(Date.now())
+const maxAgeHours = computed(() => cfg.value?.freshness?.maxAgeHours ?? 26)
+const resultsStale = computed(() => {
+  const iso = resultsView.value?.updatedAtIso
+  return iso ? isStale(iso, nowMs.value, maxAgeHours.value) : false
+})
+
+let lastSavedUpdate = ''
+
+async function refreshResults(): Promise<void> {
+  nowMs.value = Date.now()
+  const latest = await loadResults('results.json')
+  if (!latest) return
+  resultsView.value = latest
+  // Save each new update to History once per update time (admins only).
+  if (latest.updatedAtIso && latest.updatedAtIso !== lastSavedUpdate) {
+    lastSavedUpdate = latest.updatedAtIso
+    await saveToHistory(entryFromView(latest, new Date().toISOString()))
+  }
+}
+
+/** Saved analyses, newest first (WP7). Stored in the Supabase database. */
 const history = ref<HistoryEntry[]>([])
+const historyError = ref('')
+
+async function reloadHistory(): Promise<void> {
+  try {
+    history.value = await loadEntries()
+    historyError.value = ''
+  } catch (error) {
+    historyError.value = t('history.loadError', { error: String(error) })
+  }
+}
+
+
+/** Rebuilds the comparison screen from one saved entry (the same boxes the admin sees). */
+/** The user page shows the newest saved result, whatever its date. History is sorted newest first. */
+const userView = computed<DashboardView | null>(() => {
+  const entry = history.value[0]
+  return entry ? viewFromEntry(entry) : null
+})
+
+/** Users see new saved results without reloading: the database is checked every 10 seconds. */
+let userHistoryTimer: number | undefined
+function startUserPolling(): void {
+  stopUserPolling()
+  if (role.value !== 'user') return
+  userHistoryTimer = window.setInterval(reloadHistory, 10_000)
+}
+function stopUserPolling(): void {
+  if (userHistoryTimer !== undefined) window.clearInterval(userHistoryTimer)
+  userHistoryTimer = undefined
+}
+
+/** Admins save each analysis to the database; the database rejects writes from other roles. */
+async function saveToHistory(entry: HistoryEntry): Promise<void> {
+  if (!isAdmin.value) return
+  const userId = await currentUserId()
+  if (!userId) {
+    historyError.value = t('history.saveError', { error: t('login.sessionEnded') })
+    return
+  }
+  const error = await saveEntry(entry, userId)
+  if (error) historyError.value = t('history.saveError', { error })
+  else await reloadHistory()
+}
 const canAnalyze = computed(
   // Only the monthly file is required. If today's file is empty, the monthly file supplies today's data.
   () => cfg.value !== null && monthly.value !== null && monthly.value.records.length > 0,
@@ -122,7 +209,8 @@ function parseOptions() {
   return {
     // Presses with enabled: false in config.json are not read or shown.
     pressMapping: (cfg.value?.pressMapping ?? []).filter((m) => m.enabled !== false),
-    dailyDate: todayIso(),
+    // null: the daily rows take the date the daily file was saved, so any date works.
+    dailyDate: null,
   }
 }
 
@@ -261,21 +349,10 @@ function stopWatching() {
   lastPick = ''
 }
 
-onUnmounted(stopWatching)
-
-/** WP5.6: connection test state. */
-const testing = ref(false)
-const testResult = ref<ConnectionResult | null>(null)
-
-async function runConnectionTest() {
-  testing.value = true
-  testResult.value = await testConnection(settings.value.apiKey, settings.value.model)
-  testing.value = false
-}
-
-// Forget the test result when the key or model changes.
-watch([() => settings.value.apiKey, () => settings.value.model], () => {
-  testResult.value = null
+onUnmounted(() => {
+  stopWatching()
+  stopUserPolling()
+  if (resultsTimer !== undefined) window.clearInterval(resultsTimer)
 })
 
 let analysisId = 0
@@ -301,11 +378,21 @@ async function analyze() {
   // A newer analysis has started; drop this result.
   if (id !== analysisId) return
   view.value = result
-  history.value = saveHistoryEntry(entryFromView(result, new Date().toISOString()))
+  await saveToHistory(entryFromView(result, new Date().toISOString()))
   analyzed.value = true
 }
 
 onMounted(async () => {
+  // The login lasts for this tab only. Without a session, show the login screen again.
+  if (role.value && !(await currentUserId())) {
+    role.value = null
+    saveRole(null)
+  }
+  await refreshResults()
+  if (resultsView.value) {
+    const seconds = cfg.value?.watch.intervalSeconds ?? 10
+    resultsTimer = window.setInterval(refreshResults, seconds * 1000)
+  }
   try {
     // A saved override from this browser takes priority over config.json.
     cfg.value = loadConfigOverride() ?? (await fetchDefaultConfig())
@@ -313,7 +400,8 @@ onMounted(async () => {
     configError.value = t('app.configError', { error: String(error) })
   }
 
-  history.value = loadHistory()
+  await reloadHistory()
+  startUserPolling()
 
   // The key is never kept: clear any copy saved by the removed "remember" option.
   clearStoredSettings()
@@ -326,9 +414,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-100 text-gray-800 md:flex">
-    <!-- Left sidebar: top row on narrow screens -->
-    <aside class="border-b border-gray-200 bg-white md:min-h-screen md:w-[200px] md:shrink-0 md:border-b-0 md:border-r">
+  <!-- Login: choose Admin or User (no ID or password yet) -->
+  <LoginPage v-if="role === null" @select="chooseRole" />
+
+  <div v-else class="min-h-screen bg-slate-950 text-gray-800 md:flex">
+    <!-- Left sidebar: top row on narrow screens. Admin only; users see the comparison alone. -->
+    <aside v-if="isAdmin" class="border-b border-gray-200 bg-white md:min-h-screen md:w-[200px] md:shrink-0 md:border-b-0 md:border-r">
       <nav aria-label="Main" class="flex gap-1 overflow-x-auto p-2 md:flex-col md:p-4">
         <button
           v-for="item in views"
@@ -348,45 +439,17 @@ onMounted(async () => {
         <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div class="flex min-w-0 flex-1 flex-wrap items-center gap-3">
             <h1 class="whitespace-nowrap text-xl font-bold">{{ t('app.title') }}</h1>
-            <input
-              v-model="settings.apiKey"
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              :aria-label="t('app.secretInput')"
-              class="w-64 shrink-0 rounded border border-gray-300 px-3 py-2 font-mono text-sm"
-            />
-            <!-- WP5.6: one minimal request to check the key and model -->
-            <button
-              type="button"
-              class="rounded border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:text-gray-400"
-              :disabled="testing || settings.apiKey.trim() === ''"
-              @click="runConnectionTest"
-            >
-              {{ testing ? t('app.testing') : t('app.testConnection') }}
-            </button>
-            <select
-              v-model="settings.model"
-              :aria-label="t('app.model')"
-              class="rounded border border-gray-300 bg-white px-3 py-2 text-sm"
-            >
-              <option v-for="option in MODEL_OPTIONS" :key="option.id" :value="option.id">
-                {{ option.label }}
-              </option>
-            </select>
           </div>
           <div class="flex flex-wrap items-center gap-4 text-sm">
-            <!-- WP5.5: shown only when a key is set -->
-            <span
-              v-if="cfg?.comments?.useAi && settings.apiKey.trim() !== ''"
-              class="rounded-full bg-blue-600 px-3 py-1 font-semibold text-white"
-            >
-              {{ t('app.aiOn', { model: settings.model }) }}
-            </span>
-            <!-- WP5.7: shown only while a key is entered -->
-            <span v-if="settings.apiKey.trim() !== ''" class="text-xs text-yellow-800">
-              {{ t('app.keyWarning') }}
-            </span>
+                    <!-- Log out: back to the login screen -->
+                  <button
+                    type="button"
+                    class="rounded-full border border-gray-300 bg-white px-3 py-1 text-sm hover:bg-gray-50"
+                    data-testid="logout"
+                    @click="logout"
+                  >
+                    {{ t('login.logout') }}
+                  </button>
                     <!-- Language switch: shows the other language -->
                   <button
                     type="button"
@@ -396,33 +459,7 @@ onMounted(async () => {
                   >
                     {{ locale === 'en' ? t('app.toJapanese') : t('app.toEnglish') }}
                   </button>
-                    <!-- Theme switch -->
-                  <button
-                    type="button"
-                    class="flex items-center justify-center rounded-full border border-gray-300 bg-white p-2 hover:bg-gray-50"
-                    :aria-pressed="darkMode"
-                    :aria-label="darkMode ? t('app.toLight') : t('app.toDark')"
-                    :title="darkMode ? t('app.lightMode') : t('app.darkMode')"
-                    @click="darkMode = !darkMode"
-                  >
-                    <!-- Sun shows in dark mode (click for light); moon shows in light mode (click for dark) -->
-                    <svg v-if="darkMode" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="4" />
-                      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-                    </svg>
-                    <svg v-else class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                    </svg>
-                  </button>
           </div>
-          <p
-            v-if="testResult"
-            role="status"
-            class="w-full text-sm font-medium"
-            :class="testResult.ok ? 'text-green-700' : 'text-red-700'"
-          >
-            {{ testResult.message }}
-          </p>
         </div>
       </header>
 
@@ -430,9 +467,13 @@ onMounted(async () => {
         <p v-if="configError" class="rounded bg-red-100 p-3 text-red-800">{{ configError }}</p>
 
         <!-- Dashboard: uploads, analysis, results -->
+        <!-- User page: today's saved comparison, refreshed from the database -->
+        <p v-if="!isAdmin && historyError" role="alert" class="rounded bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{{ historyError }}</p>
+        <p v-if="!isAdmin && !shownView" class="rounded-xl bg-white p-6 text-center text-gray-700 shadow-sm" data-testid="user-no-today">{{ t('user.noToday') }}</p>
+
         <template v-if="activeView === 'dashboard'">
-          <!-- WP6.7: choose the monthly and daily results folders -->
-          <div class="flex flex-wrap items-center gap-3 text-sm">
+          <!-- WP6.7: choose the monthly and daily results folders (not used when results.json is shown) -->
+          <div v-if="!resultsView && isAdmin" class="flex flex-wrap items-center gap-3 text-sm">
             <button
               type="button"
               class="group flex items-center gap-3 rounded-xl border border-amber-300 bg-gradient-to-br from-amber-50 to-amber-200 px-5 py-3 text-left font-semibold text-amber-950 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline-amber-600"
@@ -494,33 +535,47 @@ onMounted(async () => {
             <span id="watch-status" role="status" aria-live="polite" class="w-full rounded-lg bg-gray-50 px-3 py-2 text-gray-600 ring-1 ring-gray-200">{{ watchMessage }}</span>
           </div>
 
-          <template v-if="analyzed && view">
-            <SummaryPanel v-if="view.status !== 'no_data_today'" :view="view" />
+          <!-- Task 4.2: time of the last update from results.json -->
+          <p
+            v-if="resultsView"
+            class="rounded-lg bg-gray-50 px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-200"
+            data-testid="last-update"
+          >
+            {{ t('results.updated', { date: resultsView.date, time: resultsView.updatedAt }) }}
+          </p>
+          <!-- Task 4.3: warning when the data is older than expected -->
+          <p
+            v-if="resultsView && resultsStale"
+            class="rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white"
+            role="alert"
+            data-testid="stale-warning"
+          >
+            {{ t('results.stale', { hours: maxAgeHours }) }}
+          </p>
+
+          <template v-if="shownView">
+            <SummaryPanel v-if="shownView.status !== 'no_data_today'" :view="shownView" />
 
             <p
-              v-if="view.status === 'no_data_today'"
+              v-if="shownView.status === 'no_data_today'"
               class="rounded-xl bg-white p-6 text-center text-lg text-gray-700 shadow-sm"
             >
               {{ t('main.noData') }}
             </p>
 
             <p
-              v-else-if="view.status === 'waiting'"
+              v-else-if="shownView.status === 'waiting'"
               class="rounded-xl bg-white p-4 text-center text-gray-700 shadow-sm"
             >
               {{ t('main.waiting') }}
             </p>
 
-            <div
-              v-if="view.status !== 'no_data_today'"
-              class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-            >
-              <PressCard v-for="press in view.presses" :key="press.judgment.press" :view="press" :large-text="true" />
-            </div>
+            <ComparisonTable v-if="shownView.status !== 'no_data_today'" :view="shownView" />
           </template>
         </template>
 
         <!-- History -->
+        <p v-if="historyError && activeView === 'history'" role="alert" class="rounded bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{{ historyError }}</p>
         <HistoryPanel v-if="activeView === 'history'" :entries="history" />
 
         <!-- Settings -->

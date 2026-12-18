@@ -27,7 +27,7 @@ const hasToday = computed(() => props.view.judgment.hasTodayData)
       <JudgmentBadge :style="cardStyle" />
     </header>
 
-    <p v-if="!hasToday" class="mt-6 text-lg text-gray-600">{{ t('main.waiting') }}</p>
+    <p v-if="!hasToday" class="mt-6 text-lg text-slate-700">{{ t('main.waiting') }}</p>
 
     <template v-else>
       <div class="mt-4 grid gap-3">
@@ -43,11 +43,11 @@ const hasToday = computed(() => props.view.judgment.hasTodayData)
         {{ view.mainComment ?? t('card.noComment') }}
       </p>
 
-      <p v-if="view.judgment.cautious" class="mt-2 text-sm text-gray-600">
+      <p v-if="view.judgment.cautious" class="mt-2 text-sm text-slate-700">
         {{ t('card.cautious') }}
       </p>
     </template>
 
-    <footer class="mt-auto pt-4 text-xs text-gray-500">{{ t('card.updated', { time: view.updatedAt }) }}</footer>
+    <footer class="mt-auto pt-4 text-xs text-slate-600">{{ t('card.updated', { time: view.updatedAt }) }}</footer>
   </article>
 </template>

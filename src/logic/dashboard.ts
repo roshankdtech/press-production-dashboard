@@ -27,6 +27,8 @@ export interface DashboardSummary {
 
 export interface DashboardView {
   status: DashboardStatus
+  /** Update time as ISO text, when the view comes from results.json (task 4.3). */
+  updatedAtIso?: string
   date: string
   updatedAt: string
   presses: PressView[]

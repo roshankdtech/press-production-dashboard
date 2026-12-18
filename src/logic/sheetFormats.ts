@@ -63,6 +63,30 @@ function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+/**
+ * The year and month of a monthly sheet as "YYYY-MM", or null when not found.
+ * Either separate cells ("2026" and "11月" in column B near the top), or a title such as
+ * "2016年8月度 生産日報" in any cell near the top.
+ */
+export function monthOfSheet(rows: Rows): string | null {
+  let year: string | null = null
+  let month: string | null = null
+  for (const row of rows.slice(0, 20)) {
+    const cell = norm(row[1])
+    if (year === null && /^\d{4}$/.test(cell)) year = cell
+    const m = cell.match(/^(\d{1,2})月$/)
+    if (month === null && m) month = pad(Number(m[1]))
+    for (const value of row) {
+      const title = norm(value).match(/(\d{4})年\s*(\d{1,2})月/)
+      if (title) {
+        if (year === null) year = title[1]
+        if (month === null) month = pad(Number(title[2]))
+      }
+    }
+  }
+  return year !== null && month !== null ? `${year}-${month}` : null
+}
+
 /** Parses the wide monthly sheet into one record per press per day. */
 export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName: string): ImportResult {
   const errors: string[] = []
@@ -73,18 +97,11 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
     return { fileName, records, errors: ['Monthly sheet: the "項目" header row was not found.'] }
   }
 
-  // Year and month: "2026" and "11月" in column B near the top.
-  let year: string | null = null
-  let month: string | null = null
-  for (const row of rows.slice(0, 20)) {
-    const cell = norm(row[1])
-    if (year === null && /^\d{4}$/.test(cell)) year = cell
-    const m = cell.match(/^(\d{1,2})月$/)
-    if (month === null && m) month = pad(Number(m[1]))
-  }
-  if (year === null || month === null) {
+  const yearMonth = monthOfSheet(rows)
+  if (yearMonth === null) {
     return { fileName, records, errors: ['Monthly sheet: year and month were not found.'] }
   }
+  const [year, month] = yearMonth.split('-')
 
   // Day columns: integers 1–31 in the header row, from column D onwards.
   const dayColumns = new Map<number, number>()
