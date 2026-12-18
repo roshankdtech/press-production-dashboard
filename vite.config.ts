@@ -22,8 +22,8 @@ function offlineHtml(): Plugin {
 export default defineConfig(({ mode, command }) => {
   const offline = mode === 'offline'
   return {
-    // GitHub Pages serves the site from /press-comment-poc/. Local dev and the offline file use /.
-    base: command === 'build' && !offline ? '/press-comment-poc/' : '/',
+    // GitHub Pages serves the site from /press-production-dashboard/. Local dev and the offline file use /.
+    base: command === 'build' && !offline ? '/press-production-dashboard/' : '/',
     plugins: [vue(), tailwindcss(), ...(offline ? [offlineHtml(), viteSingleFile()] : [])],
   }
 })
