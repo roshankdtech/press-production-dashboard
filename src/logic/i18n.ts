@@ -230,7 +230,7 @@ const ja: Record<string, string> = {
   'folder.kindDaily': '日次',
   'folder.cannotWatch': 'このブラウザはフォルダを監視できません。更新するにはフォルダを選び直してください。',
   'main.noData': '本日のデータはありません（休業日または出力なし）',
-  'main.waiting': '本日のデータを待っています',
+  'main.waiting': '本日のデータ待ち',
   'card.production': '{press} 生産状況',
   'card.noComment': 'コメントはありません',
   'card.cautious': '比較できる日数がまだ少ないため、参考値です',

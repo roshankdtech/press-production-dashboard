@@ -4,9 +4,9 @@
     "useAi": true
   },
   "pressMapping": [
-    { "name": "1号機", "monthlyLabel": "1号機", "dailyLabel": ["1号機", "FFG1"] },
+    { "name": "1号機", "monthlyLabel": "1号機", "dailyLabel": "ﾌﾟﾘｽﾛ" },
     { "name": "2号機", "monthlyLabel": "2号機", "dailyLabel": "FFG2号" },
-    { "name": "エボル", "monthlyLabel": "エボル", "dailyLabel": "EVOLエボル", "enabled": false },
+    { "name": "エボル", "monthlyLabel": "エボル", "dailyLabel": "EVOLｴﾎﾞﾙ" },
     { "name": "コルゲート", "monthlyLabel": "コルゲート", "dailyLabel": null, "enabled": false }
   ],
   "thresholds": {

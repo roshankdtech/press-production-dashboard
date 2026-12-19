@@ -124,6 +124,7 @@ function exportCsv() {
         <thead class="border-b border-slate-600 text-slate-300">
           <tr>
             <th class="py-2 pr-4 font-semibold">{{ t('history.dateCol') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('compare.press') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.speed') }}: {{ t('metric.today') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.average') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
@@ -137,6 +138,7 @@ function exportCsv() {
         <tbody>
           <tr v-for="(row, index) in rows" :key="index" class="border-b border-slate-700">
             <td class="py-2 pr-4 font-semibold">{{ row.date }}</td>
+            <td class="py-2 pr-4 font-semibold">{{ row.press.press }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedToday) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedAverage) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.speedDiffPercent) }}</td>

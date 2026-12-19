@@ -17,24 +17,24 @@ export interface JudgmentStyle {
 
 const STYLES: Record<Judgment, Omit<JudgmentStyle, 'label'>> = {
   good: {
-    badgeClass: 'bg-blue-600 text-white',
-    cardClass: 'border-blue-500 bg-blue-50 text-slate-900',
+    badgeClass: 'bg-blue-500 text-white',
+    cardClass: 'border-blue-400 bg-blue-950 text-blue-50',
   },
   on_par: {
-    badgeClass: 'bg-gray-500 text-white',
-    cardClass: 'border-gray-400 bg-slate-200 text-slate-900',
+    badgeClass: 'bg-slate-500 text-white',
+    cardClass: 'border-slate-400 bg-slate-800 text-slate-100',
   },
   needs_attention: {
-    badgeClass: 'bg-yellow-300 text-slate-900',
-    cardClass: 'border-yellow-500 bg-yellow-50 text-slate-900',
+    badgeClass: 'bg-yellow-400 text-slate-900',
+    cardClass: 'border-yellow-400 bg-yellow-950 text-yellow-50',
   },
   to_be_checked: {
-    badgeClass: 'bg-red-600 text-white',
-    cardClass: 'border-red-500 bg-red-50 text-slate-900',
+    badgeClass: 'bg-red-500 text-white',
+    cardClass: 'border-red-400 bg-red-950 text-red-50',
   },
   data_under_review: {
-    badgeClass: 'bg-white text-gray-700 ring-1 ring-gray-400',
-    cardClass: 'border-dashed border-gray-400 bg-slate-100 text-slate-900',
+    badgeClass: 'bg-slate-700 text-slate-100 ring-1 ring-slate-400',
+    cardClass: 'border-dashed border-slate-400 bg-slate-900 text-slate-200',
   },
 }
 

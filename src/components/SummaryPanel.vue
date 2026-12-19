@@ -6,12 +6,8 @@ import type { Judgment } from '../types/config'
 
 const props = defineProps<{ view: DashboardView }>()
 
-/** Only complete speed and loss comparisons are counted, the same rule as the comparison boxes. */
-const complete = computed<PressView[]>(() =>
-  props.view.presses.filter(({ judgment: j }) =>
-    j.speed.today !== null && j.speed.average !== null && j.loss.today !== null && j.loss.average !== null,
-  ),
-)
+/** Every press is counted, the same as the cards. A press without data counts as under review. */
+const all = computed<PressView[]>(() => props.view.presses)
 
 interface Counts {
   good: number
@@ -34,8 +30,8 @@ function count(judgments: Judgment[]): Counts {
 }
 
 const rows = computed(() => [
-  { label: t('metric.speed'), counts: count(complete.value.map((p) => p.judgment.speed.judgment)) },
-  { label: t('metric.loss'), counts: count(complete.value.map((p) => p.judgment.loss.judgment)) },
+  { label: t('metric.speed'), counts: count(all.value.map((p) => p.judgment.speed.judgment)) },
+  { label: t('metric.loss'), counts: count(all.value.map((p) => p.judgment.loss.judgment)) },
 ])
 </script>
 

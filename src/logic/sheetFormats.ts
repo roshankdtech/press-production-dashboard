@@ -171,19 +171,23 @@ export function parseDailySheet(
     count: header.indexOf('製造数'),
     speed: header.indexOf('平均速度'),
     loss: header.indexOf('ロス率'),
+    lossCount: header.indexOf('ロス数'),
+    through: header.indexOf('通し数'),
     // 工数 is read as operating time (assumed; to be confirmed).
     operating: header.indexOf('工数'),
   }
   // Operating time is optional; the other columns are required.
   const missing = Object.entries(col)
-    .filter(([name, index]) => index < 0 && name !== 'operating')
+    .filter(([name, index]) => index < 0 && name !== 'operating' && name !== 'lossCount' && name !== 'through')
     .map(([name]) => name)
   if (missing.length > 0) {
     return { fileName, records: [], errors: [`Daily file: missing column(s): ${missing.join(', ')}`] }
   }
 
-  // Later rows for the same press replace earlier ones.
-  const byPress = new Map<string, DailyRecord>()
+  // All rows of one press are added up for the day:
+  // speed = Σ(製造数 × 平均速度) ÷ Σ製造数, loss = Σロス数 ÷ Σ通し数 × 100.
+  type Totals = { count: number; speedCount: number; speedWeighted: number; through: number; lossCount: number; hasLoss: boolean; operating: number | null }
+  const totals = new Map<string, Totals>()
   for (const row of rows.slice(headerIndex + 1)) {
     const processName = norm(row[col.process])
     if (processName === '') continue
@@ -193,13 +197,37 @@ export function parseDailySheet(
     const item = mapping.find((m) => dailyLabels(m).includes(processName))
     if (!item) continue
 
-    byPress.set(item.name, {
+    const t = totals.get(item.name) ?? { count: 0, speedCount: 0, speedWeighted: 0, through: 0, lossCount: 0, hasLoss: false, operating: null }
+    t.count += count
+    const speed = toNum(row[col.speed])
+    if (speed !== null) {
+      t.speedCount += count
+      t.speedWeighted += speed * count
+    }
+    const through = col.through >= 0 ? toNum(row[col.through]) : null
+    const lossCount = col.lossCount >= 0 ? toNum(row[col.lossCount]) : null
+    // Loss is only counted for rows that have a loss count, so both sums use the same rows.
+    if (through !== null && lossCount !== null) {
+      t.through += through
+      t.lossCount += lossCount
+      t.hasLoss = true
+    }
+    if (col.operating >= 0) {
+      const minutes = toMinutes(row[col.operating])
+      if (minutes !== null) t.operating = (t.operating ?? 0) + minutes
+    }
+    totals.set(item.name, t)
+  }
+
+  const byPress = new Map<string, DailyRecord>()
+  for (const [press, t] of totals) {
+    byPress.set(press, {
       date: dailyDate,
-      press: item.name,
-      speed: toNum(row[col.speed]),
-      lossRatePercent: toNum(row[col.loss]),
-      productionCount: count,
-      operatingMinutes: col.operating >= 0 ? toMinutes(row[col.operating]) : null,
+      press,
+      speed: t.speedCount > 0 ? t.speedWeighted / t.speedCount : null,
+      lossRatePercent: t.hasLoss && t.through > 0 ? (t.lossCount / t.through) * 100 : null,
+      productionCount: t.count,
+      operatingMinutes: t.operating,
     })
   }
 
