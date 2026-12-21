@@ -13,7 +13,8 @@ import { buildDashboard, type DashboardView } from './logic/dashboard'
 import { CommentCache } from './logic/commentCache'
 import { latestDate, mergeRecords, type ImportResult } from './logic/importFile'
 import { t, locale, localeTag, setLocale } from './logic/i18n'
-import { entryFromView, type HistoryEntry } from './logic/historyStore'
+import { entryFromView, type HistoryEntry, type SavedExtras } from './logic/historyStore'
+import type { DailyRecord } from './types/records'
 import { viewFromEntry } from './logic/entryView'
 import { currentUserId, signOut } from './logic/remoteAuth'
 import { loadEntries, saveEntry } from './logic/remoteHistory'
@@ -110,6 +111,35 @@ const settings = ref<ApiSettings>({ apiKey: '', model: 'claude-haiku-5-5', remem
 const commentCache = new CommentCache()
 
 const monthly = ref<ImportResult | null>(null)
+/** Monthly goals (予算) per press, from the monthly sheet. Admin only, until they are saved with the results. */
+const goals = computed(() => monthly.value?.goals ?? [])
+
+/** What is saved with each result: the goals and monthly values from the monthly file. */
+function savedExtras(): SavedExtras {
+  return { goals: goals.value, series: monthly.value?.records ?? [] }
+}
+
+/** The latest saved result, as goals and monthly values, for the user page (no monthly file there). */
+const savedLatest = computed(() => history.value[0]?.presses ?? [])
+const shownGoals = computed(() =>
+  isAdmin.value
+    ? goals.value
+    : savedLatest.value.map((p) => ({ press: p.press, speed: p.goalSpeed ?? null, loss: p.goalLoss ?? null })),
+)
+const shownSeries = computed<DailyRecord[]>(() =>
+  isAdmin.value
+    ? (monthly.value?.records ?? [])
+    : savedLatest.value.flatMap((p) =>
+        (p.monthSeries ?? []).map((r) => ({
+          date: r.date,
+          press: p.press,
+          speed: r.speed,
+          lossRatePercent: r.loss,
+          productionCount: null,
+          operatingMinutes: null,
+        })),
+      ),
+)
 const today = ref<ImportResult | null>(null)
 
 /** True after "Analyze" has run on the current files. */
@@ -143,7 +173,7 @@ async function refreshResults(): Promise<void> {
   // Save each new update to History once per update time (admins only).
   if (latest.updatedAtIso && latest.updatedAtIso !== lastSavedUpdate) {
     lastSavedUpdate = latest.updatedAtIso
-    await saveToHistory(entryFromView(latest, new Date().toISOString()))
+    await saveToHistory(entryFromView(latest, new Date().toISOString(), savedExtras()))
   }
 }
 
@@ -378,7 +408,7 @@ async function analyze() {
   // A newer analysis has started; drop this result.
   if (id !== analysisId) return
   view.value = result
-  await saveToHistory(entryFromView(result, new Date().toISOString()))
+  await saveToHistory(entryFromView(result, new Date().toISOString(), savedExtras()))
   analyzed.value = true
 }
 
@@ -554,7 +584,7 @@ onMounted(async () => {
           </p>
 
           <template v-if="shownView">
-            <SummaryPanel v-if="shownView.status !== 'no_data_today'" :view="shownView" />
+            <SummaryPanel v-if="shownView.status !== 'no_data_today'" :view="shownView" :goals="shownGoals" :series="shownSeries" />
 
             <p
               v-if="shownView.status === 'no_data_today'"
@@ -570,7 +600,7 @@ onMounted(async () => {
               {{ t('main.waiting') }}
             </p>
 
-            <ComparisonTable v-if="shownView.status !== 'no_data_today'" :view="shownView" />
+            <ComparisonTable v-if="shownView.status !== 'no_data_today'" :view="shownView" :goals="shownGoals" :series="shownSeries" />
           </template>
         </template>
 

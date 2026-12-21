@@ -21,11 +21,20 @@ import {
  * - a simple table with date, press, speed, loss columns (the generic layout).
  */
 
+/** Monthly goal (予算) for one press, from the monthly sheet. */
+export interface PressGoal {
+  press: string
+  speed: number | null
+  loss: number | null
+}
+
 export interface ImportResult {
   fileName: string
   /** Which layout the file was read as. Used to tell monthly and today's files apart. */
   kind?: Layout
   records: DailyRecord[]
+  /** Monthly goals (予算) per press. Only set for monthly sheets. */
+  goals?: PressGoal[]
   /** Problems found while reading. Rows with problems are skipped. */
   errors: string[]
 }

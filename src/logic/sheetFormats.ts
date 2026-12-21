@@ -1,6 +1,6 @@
 import type { PressMapping } from '../types/config'
 import type { DailyRecord } from '../types/records'
-import type { ImportResult } from './importFile'
+import type { ImportResult, PressGoal } from './importFile'
 
 /**
  * Real export layouts (WP2).
@@ -102,6 +102,9 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
     return { fileName, records, errors: ['Monthly sheet: year and month were not found.'] }
   }
   const [year, month] = yearMonth.split('-')
+  // The 予算 (monthly goal) column is in the same header row as the day numbers.
+  const budgetColumn = rows[headerIndex].findIndex((cell) => norm(cell) === '予算')
+  const goals: PressGoal[] = []
 
   // Day columns: integers 1–31 in the header row, from column D onwards.
   const dayColumns = new Map<number, number>()
@@ -127,11 +130,20 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
     const section = rows.slice(start, end)
 
     const speedRow =
+      section.find((r) => norm(r[1]).startsWith('生産㎡/時間')) ??
       section.find((r) => norm(r[1]).startsWith('操業速度')) ??
       section.find((r) => norm(r[1]).startsWith('運転速度'))
     const lossRow = section.find((r) => norm(r[1]) === 'ロス(%)')
     // Operating time (分). Only some sections have this row; others get null.
     const operatingRow = section.find((r) => norm(r[1]) === norm('運転時間(分)'))
+
+    if (budgetColumn >= 0) {
+      goals.push({
+        press: item.name,
+        speed: speedRow ? toNum(speedRow[budgetColumn]) : null,
+        loss: lossRow ? toNum(lossRow[budgetColumn]) : null,
+      })
+    }
 
     for (const [column, day] of dayColumns) {
       const speed = speedRow ? toNum(speedRow[column]) : null
@@ -149,7 +161,7 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
     }
   }
 
-  return { fileName, records, errors }
+  return { fileName, records, goals, errors }
 }
 
 /** Parses the daily process file. The date is not in the file, so the caller supplies it. */
@@ -172,6 +184,7 @@ export function parseDailySheet(
     speed: header.indexOf('平均速度'),
     loss: header.indexOf('ロス率'),
     lossCount: header.indexOf('ロス数'),
+    area: header.indexOf('平米'),
     through: header.indexOf('通し数'),
     // 工数 is read as operating time (assumed; to be confirmed).
     operating: header.indexOf('工数'),
@@ -185,8 +198,8 @@ export function parseDailySheet(
   }
 
   // All rows of one press are added up for the day:
-  // speed = Σ(製造数 × 平均速度) ÷ Σ製造数, loss = Σロス数 ÷ Σ通し数 × 100.
-  type Totals = { count: number; speedCount: number; speedWeighted: number; through: number; lossCount: number; hasLoss: boolean; operating: number | null }
+  // speed (m²/h) = Σ平米 ÷ Σ工数 (hours), loss = Σロス数 ÷ Σ通し数 × 100.
+  type Totals = { count: number; area: number; through: number; lossCount: number; hasLoss: boolean; operating: number | null }
   const totals = new Map<string, Totals>()
   for (const row of rows.slice(headerIndex + 1)) {
     const processName = norm(row[col.process])
@@ -197,13 +210,10 @@ export function parseDailySheet(
     const item = mapping.find((m) => dailyLabels(m).includes(processName))
     if (!item) continue
 
-    const t = totals.get(item.name) ?? { count: 0, speedCount: 0, speedWeighted: 0, through: 0, lossCount: 0, hasLoss: false, operating: null }
+    const t = totals.get(item.name) ?? { count: 0, area: 0, through: 0, lossCount: 0, hasLoss: false, operating: null }
     t.count += count
-    const speed = toNum(row[col.speed])
-    if (speed !== null) {
-      t.speedCount += count
-      t.speedWeighted += speed * count
-    }
+    const area = col.area >= 0 ? toNum(row[col.area]) : null
+    if (area !== null) t.area += area
     const through = col.through >= 0 ? toNum(row[col.through]) : null
     const lossCount = col.lossCount >= 0 ? toNum(row[col.lossCount]) : null
     // Loss is only counted for rows that have a loss count, so both sums use the same rows.
@@ -224,7 +234,8 @@ export function parseDailySheet(
     byPress.set(press, {
       date: dailyDate,
       press,
-      speed: t.speedCount > 0 ? t.speedWeighted / t.speedCount : null,
+      // Today's production rate (m²/h) = 平米 ÷ 工数 (hours), summed over the press's rows.
+      speed: t.area > 0 && t.operating !== null && t.operating > 0 ? t.area / (t.operating / 60) : null,
       lossRatePercent: t.hasLoss && t.through > 0 ? (t.lossCount / t.through) * 100 : null,
       productionCount: t.count,
       operatingMinutes: t.operating,

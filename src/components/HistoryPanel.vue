@@ -50,6 +50,10 @@ const rows = computed<Row[]>(() =>
   shownEntries.value.flatMap((e) => e.presses.filter(isComplete).map((press) => ({ date: e.date, press }))),
 )
 
+function intText(value: number | null): string {
+  return value === null ? '—' : Math.round(value).toLocaleString('ja-JP')
+}
+
 function exportCsv() {
   // BOM at the start so Excel opens the Japanese text correctly. Exports the rows shown.
   const blob = new Blob(['﻿' + comparisonCsv(shownEntries.value)], { type: 'text/csv;charset=utf-8' })
@@ -125,12 +129,12 @@ function exportCsv() {
           <tr>
             <th class="py-2 pr-4 font-semibold">{{ t('history.dateCol') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('compare.press') }}</th>
-            <th class="py-2 pr-4 font-semibold">{{ t('metric.speed') }}: {{ t('metric.today') }}</th>
-            <th class="py-2 pr-4 font-semibold">{{ t('metric.average') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.todayProd') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.avgProd') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
             <th class="py-2 pr-6 font-semibold">{{ t('compare.result') }}</th>
-            <th class="py-2 pr-4 font-semibold">{{ t('metric.loss') }}: {{ t('metric.today') }}</th>
-            <th class="py-2 pr-4 font-semibold">{{ t('metric.average') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.todayLoss') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.avgLoss') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
             <th class="py-2 font-semibold">{{ t('compare.result') }}</th>
           </tr>
@@ -139,8 +143,8 @@ function exportCsv() {
           <tr v-for="(row, index) in rows" :key="index" class="border-b border-slate-700">
             <td class="py-2 pr-4 font-semibold">{{ row.date }}</td>
             <td class="py-2 pr-4 font-semibold">{{ row.press.press }}</td>
-            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedToday) }}</td>
-            <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.speedAverage) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ intText(row.press.speedToday) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ intText(row.press.speedAverage) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.speedDiffPercent) }}</td>
             <td class="py-2 pr-6">
               <JudgmentBadge :style="judgmentStyle(row.press.speedJudgment)" />

@@ -2,6 +2,8 @@ import type { Judgment } from '../types/config'
 import type { DashboardStatus, DashboardView } from './dashboard'
 import type { OverallJudgment } from './judgment'
 import { browserStorage, type KeyValueStorage } from './settingsStore'
+import type { PressGoal } from './importFile'
+import type { DailyRecord } from '../types/records'
 
 /**
  * History (WP7). Stored in this browser only (localStorage).
@@ -10,6 +12,11 @@ import { browserStorage, type KeyValueStorage } from './settingsStore'
 
 export interface HistoryPress {
   press: string
+  /** Monthly goal (予算) for speed and loss, from the monthly sheet. Null when not known. */
+  goalSpeed?: number | null
+  goalLoss?: number | null
+  /** The month's daily values for this press (monthly sheet), used for the chart and month to date. */
+  monthSeries?: { date: string; speed: number | null; loss: number | null }[]
   overall: OverallJudgment
   speedToday: number | null
   speedAverage: number | null
@@ -40,13 +47,24 @@ const STORAGE_KEY = 'press-comment-poc.history'
 export const MAX_HISTORY_ENTRIES = 366
 
 /** Converts a dashboard view into a history entry (WP7.1). */
-export function entryFromView(view: DashboardView, savedAt: string): HistoryEntry {
+/** Goals and monthly daily values saved with each result, so the user page can show the same chart. */
+export interface SavedExtras {
+  goals: PressGoal[]
+  series: DailyRecord[]
+}
+
+export function entryFromView(view: DashboardView, savedAt: string, extras?: SavedExtras): HistoryEntry {
   return {
     date: view.date,
     savedAt,
     status: view.status,
     presses: view.presses.map((p) => ({
       press: p.judgment.press,
+      goalSpeed: extras?.goals.find((g) => g.press === p.judgment.press)?.speed ?? null,
+      goalLoss: extras?.goals.find((g) => g.press === p.judgment.press)?.loss ?? null,
+      monthSeries: (extras?.series ?? [])
+        .filter((r) => r.press === p.judgment.press)
+        .map((r) => ({ date: r.date, speed: r.speed, loss: r.lossRatePercent })),
       overall: p.judgment.overall,
       speedToday: p.judgment.speed.today,
       speedAverage: p.judgment.speed.average,

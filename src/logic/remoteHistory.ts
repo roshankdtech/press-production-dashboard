@@ -19,6 +19,9 @@ interface ResultRow {
   loss_comment: string | null
   status: string | null
   saved_at: string
+  goal_speed: number | null
+  goal_loss: number | null
+  month_series: { date: string; speed: number | null; loss: number | null }[] | null
 }
 
 /** Saves an analysis, replacing any saved rows for the same dates and presses. Admins only (enforced by the database). */
@@ -42,6 +45,9 @@ export async function saveEntry(entry: HistoryEntry, userId: string): Promise<st
     status: entry.status,
     saved_by: userId,
     saved_at: entry.savedAt,
+    goal_speed: p.goalSpeed ?? null,
+    goal_loss: p.goalLoss ?? null,
+    month_series: p.monthSeries ?? [],
   }))
   const { error } = await supabase.from('press_results').upsert(rows, { onConflict: 'result_date,press' })
   return error ? error.message : null
@@ -84,6 +90,9 @@ export async function loadEntries(): Promise<HistoryEntry[]> {
       comment: row.comment,
       speedComment: row.speed_comment,
       lossComment: row.loss_comment,
+      goalSpeed: row.goal_speed,
+      goalLoss: row.goal_loss,
+      monthSeries: row.month_series ?? [],
     }
     entry.presses.push(press)
   }
