@@ -130,9 +130,9 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
     const section = rows.slice(start, end)
 
     const speedRow =
-      section.find((r) => norm(r[1]).startsWith('生産㎡/時間')) ??
-      section.find((r) => norm(r[1]).startsWith('操業速度')) ??
-      section.find((r) => norm(r[1]).startsWith('運転速度'))
+      section.find((r) => norm(r[1]).startsWith(norm('生産㎡/時間'))) ??
+      section.find((r) => norm(r[1]).startsWith(norm('操業速度'))) ??
+      section.find((r) => norm(r[1]).startsWith(norm('運転速度')))
     const lossRow = section.find((r) => norm(r[1]) === 'ロス(%)')
     // Operating time (分). Only some sections have this row; others get null.
     const operatingRow = section.find((r) => norm(r[1]) === norm('運転時間(分)'))
