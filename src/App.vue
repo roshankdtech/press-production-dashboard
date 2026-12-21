@@ -397,6 +397,8 @@ async function analyze() {
   const records = mergeRecords(monthly.value.records, todayRecords)
 
   const result = await buildDashboard(records, date, cfg.value, {
+    // The average uses the monthly sheet, which includes the report date.
+    monthlyRecords: monthly.value.records,
     // A today file with no rows is treated as a closure day.
     closureDay: todayRecords.length === 0,
     interim: false,

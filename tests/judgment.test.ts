@@ -89,11 +89,11 @@ describe('baseline / monthly average (WP3.1, WP3.2)', () => {
     expect(base.days).toBe(3)
   })
 
-  it('excludes today even when the monthly file already contains it', () => {
+  it('includes the report date from the monthly sheet', () => {
     const records = [rec('2026-11-01', 100, 2), rec('2026-11-18', 500, 2)]
     const base = calculateBaseline(records, PRESS, TODAY, 'speed', cfg)
-    expect(base.average).toBeCloseTo(100)
-    expect(base.days).toBe(1)
+    expect(base.average).toBeCloseTo(300)
+    expect(base.days).toBe(2)
   })
 
   it('excludes dates after today', () => {
@@ -123,8 +123,8 @@ describe('baseline / monthly average (WP3.1, WP3.2)', () => {
     expect(lossBase.days).toBe(2)
   })
 
-  it('returns no average when there are no past days (first day of month)', () => {
-    const base = calculateBaseline([rec('2026-11-18', 100, 2)], PRESS, TODAY, 'speed', cfg)
+  it('returns no average when the month has no rows yet', () => {
+    const base = calculateBaseline([rec('2026-10-30', 100, 2)], PRESS, TODAY, 'speed', cfg)
     expect(base).toEqual({ average: null, days: 0 })
   })
 })

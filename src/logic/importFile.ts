@@ -178,15 +178,22 @@ function rowsToObjects(rows: Rows): Record<string, unknown>[] {
  * one sheet per month. If no sheet is for the current month, the last sheet is used, since
  * that is the latest month in the file.
  */
-export function pickSheet(workbook: XLSX.WorkBook, now: Date): string | null {
-  const target = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+/**
+ * The monthly sheet to use: the sheet with the latest month in the workbook (for example "2026.12"),
+ * not the sheet whose name is last. Falls back to the last sheet when no sheet has a month.
+ */
+export function pickSheet(workbook: XLSX.WorkBook, _now: Date): string | null {
+  let best: { name: string; month: string } | null = null
   for (const name of workbook.SheetNames) {
     const sheet = workbook.Sheets[name]
     if (!sheet) continue
     const rows = XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, defval: null, raw: true })
-    if (monthOfSheet(rows) === target) return name
+    const month = monthOfSheet(rows)
+    if (month !== null && (best === null || month > best.month)) {
+      best = { name, month }
+    }
   }
-  return workbook.SheetNames[workbook.SheetNames.length - 1] ?? null
+  return best?.name ?? workbook.SheetNames[workbook.SheetNames.length - 1] ?? null
 }
 
 /** Reads a CSV or Excel file selected by the user, detecting its layout. */

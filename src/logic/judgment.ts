@@ -98,14 +98,17 @@ export function judgePress(
   press: string,
   date: string,
   cfg: AppConfig,
+  /** Monthly sheet rows for the average, including the report date. Without them, the average uses earlier days only. */
+  monthly?: DailyRecord[],
 ): PressJudgment {
   const todayRecord = records.find((r) => r.press === press && r.date === date)
 
   const todaySpeed = todayRecord?.speed ?? null
   const todayLoss = todayRecord?.lossRatePercent ?? null
 
-  const speedBaseline = calculateBaseline(records, press, date, 'speed', cfg)
-  const lossBaseline = calculateBaseline(records, press, date, 'lossRatePercent', cfg)
+  const source = monthly ?? records.filter((r) => r.date < date)
+  const speedBaseline = calculateBaseline(source, press, date, 'speed', cfg)
+  const lossBaseline = calculateBaseline(source, press, date, 'lossRatePercent', cfg)
 
   const speed = judgeMetric('speed', todaySpeed, speedBaseline, cfg)
   const loss = judgeMetric('lossRatePercent', todayLoss, lossBaseline, cfg)

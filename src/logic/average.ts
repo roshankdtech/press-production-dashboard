@@ -26,8 +26,8 @@ export function isValidValue(
 
 /**
  * Current month's average for one press and metric.
- * Uses the 1st of the month through the day before `today`.
- * Today's row, and any later rows, are always excluded.
+ * Uses the 1st of the month through `today` (the report date), taken from the monthly sheet.
+ * Later rows are excluded.
  */
 export function calculateBaseline(
   records: DailyRecord[],
@@ -42,7 +42,7 @@ export function calculateBaseline(
   for (const record of records) {
     if (record.press !== press) continue
     if (record.date.slice(0, 7) !== month) continue
-    if (record.date >= today) continue
+    if (record.date > today) continue
 
     const value = record[metric]
     if (isValidValue(metric, value, cfg)) {

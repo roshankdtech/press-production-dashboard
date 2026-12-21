@@ -214,11 +214,10 @@ export function parseDailySheet(
     t.count += count
     const area = col.area >= 0 ? toNum(row[col.area]) : null
     if (area !== null) t.area += area
-    const through = col.through >= 0 ? toNum(row[col.through]) : null
     const lossCount = col.lossCount >= 0 ? toNum(row[col.lossCount]) : null
-    // Loss is only counted for rows that have a loss count, so both sums use the same rows.
-    if (through !== null && lossCount !== null) {
-      t.through += through
+    // Loss is only counted for rows that have a loss count. Loss rate = ロス数 ÷ 製造数 (requirements).
+    if (lossCount !== null) {
+      t.through += count
       t.lossCount += lossCount
       t.hasLoss = true
     }

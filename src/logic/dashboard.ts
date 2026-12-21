@@ -36,6 +36,8 @@ export interface DashboardView {
 }
 
 export interface DashboardOptions {
+  /** Monthly sheet rows for the average. Defaults to the records passed in. */
+  monthlyRecords?: DailyRecord[]
   /** True on a day when no data is output (closure day). */
   closureDay: boolean
   /** True when the data is interim (requirements 4.2). */
@@ -88,7 +90,7 @@ export async function buildDashboard(
   const presses: PressView[] = []
 
   for (const press of pressNames(records)) {
-    const judgment = judgePress(records, press, date, cfg)
+    const judgment = judgePress(records, press, date, cfg, options.monthlyRecords)
     const comments: PressView['comments'] = {}
 
     for (const payload of buildCommentPayloads(judgment, options.interim)) {
