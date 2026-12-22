@@ -365,7 +365,7 @@ async function onFolderPicked(kind: 'monthly' | 'daily', event: Event) {
   if (kind === 'monthly') fallbackMonthly = files
   else fallbackDaily = files
   await applyFiles(fallbackMonthly, fallbackDaily, true)
-  watchMessage.value = `${t('folder.fromFolder', { kind: t(kind === 'monthly' ? 'folder.kindMonthly' : 'folder.kindDaily'), folder })} ${watchMessage.value} ${t('folder.cannotWatch')}`
+  watchMessage.value = `${t('folder.fromFolder', { kind: t(kind === 'monthly' ? 'folder.kindMonthly' : 'folder.kindDaily'), folder })} ${watchMessage.value}`
 }
 
 function stopWatching() {
@@ -451,7 +451,7 @@ onMounted(async () => {
 
   <div v-else class="min-h-screen bg-slate-950 text-gray-800 md:flex">
     <!-- Left sidebar: top row on narrow screens. Admin only; users see the comparison alone. -->
-    <aside v-if="isAdmin" class="border-b border-gray-200 bg-white md:min-h-screen md:w-[200px] md:shrink-0 md:border-b-0 md:border-r">
+    <aside v-if="isAdmin" class="border-b border-gray-200 bg-white md:sticky md:top-0 md:h-screen md:w-[200px] md:shrink-0 md:self-start md:overflow-y-auto md:border-b-0 md:border-r">
       <nav aria-label="Main" class="flex gap-1 overflow-x-auto p-2 md:flex-col md:p-4">
         <button
           v-for="item in views"

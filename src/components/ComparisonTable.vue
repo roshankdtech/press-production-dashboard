@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { CircleCheck, Clock, Minus, TriangleAlert, TrendingDown, TrendingUp } from 'lucide-vue-next'
 import { t } from '../logic/i18n'
 import type { DashboardView, PressView } from '../logic/dashboard'
 import type { PressGoal } from '../logic/importFile'
@@ -80,6 +81,31 @@ const displayIso = computed(() => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 })
 
+/**
+ * Status icon for a Today tile, from the reference table:
+ * within ±3% of average → minus; up/down for Area and Speed; Loss lower → check, higher → alert.
+ */
+const WITHIN_PERCENT = 3
+function trendIcon(diff: number | null, kind: 'trend' | 'loss') {
+  if (diff === null) return null
+  if (Math.abs(diff) <= WITHIN_PERCENT) return Minus
+  if (kind === 'trend') return diff > 0 ? TrendingUp : TrendingDown
+  return diff < 0 ? CircleCheck : TriangleAlert
+}
+/** Colour for each situation: green = good, amber = below average, red = loss too high, grey = within ±3%. */
+function toneFor(diff: number | null, kind: 'trend' | 'loss'): string {
+  if (diff === null || Math.abs(diff) <= WITHIN_PERCENT) return 'text-gray-500'
+  if (kind === 'trend') return diff > 0 ? 'text-emerald-600' : 'text-amber-600'
+  return diff < 0 ? 'text-emerald-600' : 'text-red-600'
+}
+const areaTone = computed(() => toneFor(current.value?.judgment.speed.diffPercent ?? null, 'trend'))
+const speedTone = computed(() => toneFor(sheetDiff.value, 'trend'))
+const lossTone = computed(() => toneFor(current.value?.judgment.loss.diffPercent ?? null, 'loss'))
+
+const areaIcon = computed(() => trendIcon(current.value?.judgment.speed.diffPercent ?? null, 'trend'))
+const speedIcon = computed(() => trendIcon(sheetDiff.value, 'trend'))
+const lossIcon = computed(() => trendIcon(current.value?.judgment.loss.diffPercent ?? null, 'loss'))
+
 const sheetDiff = computed<number | null>(() => {
   const today = current.value?.judgment.sheetsPerMinute ?? null
   const avg = month.value?.avgSheets ?? null
@@ -139,20 +165,20 @@ function resultText(today: number | null, average: number | null, diff: number |
           <h3 class="flex items-baseline gap-2 text-xl font-semibold text-gray-900">
             {{ t('dash.today') }} <small class="text-base font-normal text-gray-500">{{ t('dash.todaySub') }}</small>
           </h3>
-          <p v-if="!current.judgment.hasTodayData" class="mt-3 text-gray-600">{{ t('main.waiting') }}</p>
+          <p v-if="!current.judgment.hasTodayData" class="mt-3 flex items-center gap-2 text-gray-600"><Clock class="h-6 w-6" aria-hidden="true" data-testid="waiting-icon" />{{ t('main.waiting') }}</p>
           <div v-else class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div class="rounded-xl bg-gray-50 p-3">
-              <div class="flex justify-between text-base text-gray-500"><span>{{ t('dash.todayProd') }}</span></div>
+              <div class="text-base text-gray-500"><span>{{ t('dash.todayProd') }}</span></div>
               <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtInt(current.judgment.speed.today) }} <span class="text-lg font-normal">m²/h</span></div>
               <div class="text-base text-gray-500">{{ t('dash.vsAvg', { value: fmtInt(current.judgment.speed.average) }) }}</div>
               <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(current.judgment.speed.average ? (current.judgment.speed.today ?? 0) / current.judgment.speed.average * 100 : null) }" /></div>
             </div>
             <div class="rounded-xl bg-gray-50 p-3" data-testid="sheet-speed">
-              <div class="text-base text-gray-500">{{ t('dash.speedSheets') }}</div>
+              <div class="text-base text-gray-500"><span>{{ t('dash.speedSheets') }}</span></div>
               <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(current.judgment.sheetsPerMinute ?? null) }} <span class="text-lg font-normal">{{ t('unit.sheetsMin') }}</span></div>
             </div>
             <div class="rounded-xl bg-gray-50 p-3">
-              <div class="flex justify-between text-base text-gray-500"><span>{{ t('dash.todayLoss') }}</span></div>
+              <div class="text-base text-gray-500"><span>{{ t('dash.todayLoss') }}</span></div>
               <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtLoss(current.judgment.loss.today) }} <span class="text-lg font-normal">%</span></div>
             </div>
           </div>
@@ -193,6 +219,7 @@ function resultText(today: number | null, average: number | null, diff: number |
         <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
           <div class="rounded-xl border border-gray-200 p-3">
             <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              <component v-if="areaIcon" :is="areaIcon" class="h-6 w-6" :class="areaTone" aria-hidden="true" data-testid="area-icon" />
               {{ t('dash.productionRow') }}
               <span v-if="areaUp !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="areaUp ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'" data-testid="area-chip">{{ areaUp ? t('cmpRef.areaUp') : t('cmpRef.areaDown') }}</span>
             </div>
@@ -204,6 +231,7 @@ function resultText(today: number | null, average: number | null, diff: number |
         <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
           <div class="rounded-xl border border-gray-200 p-3">
             <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              <component v-if="speedIcon" :is="speedIcon" class="h-6 w-6" :class="speedTone" aria-hidden="true" data-testid="speed-icon" />
               {{ t('dash.speedRow') }}
               <span v-if="sheetsSlow !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="sheetsSlow ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'" data-testid="speed-chip">{{ sheetsSlow ? t('cmpRef.speedSlow') : t('cmpRef.speedFast') }}</span>
             </div>
@@ -215,6 +243,7 @@ function resultText(today: number | null, average: number | null, diff: number |
         <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
           <div class="rounded-xl border border-gray-200 p-3">
             <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              <component v-if="lossIcon" :is="lossIcon" class="h-6 w-6" :class="lossTone" aria-hidden="true" data-testid="loss-icon" />
               {{ t('dash.lossRow') }}
               <span v-if="lossHigh !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="lossHigh ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'" data-testid="loss-chip">{{ lossHigh ? t('cmpRef.lossHigh') : t('cmpRef.lossLow') }}</span>
             </div>
