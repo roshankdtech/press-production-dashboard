@@ -1,218 +1,230 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { t } from '../logic/i18n'
 import type { DashboardView, PressView } from '../logic/dashboard'
 import type { PressGoal } from '../logic/importFile'
 import type { DailyRecord } from '../types/records'
-import { formatDiff, formatValue } from '../logic/format'
-import { barsFor as barsForMonth, monthToDate as monthToDateFor } from '../logic/monthStats'
-import { judgmentStyle, overallStyle } from '../logic/judgmentStyle'
-import JudgmentBadge from './JudgmentBadge.vue'
-import DailyChart from './DailyChart.vue'
+import { monthToDate as monthToDateFor } from '../logic/monthStats'
 
 const props = defineProps<{ view: DashboardView; goals: PressGoal[]; series: DailyRecord[] }>()
+
+const presses = computed(() => props.view.presses)
+const selected = ref('')
+watch(
+  presses,
+  (list) => {
+    if (!list.some((p) => p.judgment.press === selected.value)) selected.value = list[0]?.judgment.press ?? ''
+  },
+  { immediate: true },
+)
+
+const current = computed<PressView | null>(
+  () => presses.value.find((p) => p.judgment.press === selected.value) ?? null,
+)
 
 function goalFor(name: string): number | null {
   return props.goals.find((g) => g.press === name)?.speed ?? null
 }
 
-function barsFor(name: string) {
-  return barsForMonth(props.series, name, props.view.date)
-}
-
-function monthToDate(press: PressView) {
-  return monthToDateFor(props.series, press.judgment.press, props.view.date, goalFor(press.judgment.press))
-}
-
-function chartFor(press: PressView) {
-  const name = press.judgment.press
-  const bars = barsFor(name)
+/** Month to date for the selected press: average m²/h, budget use, and average loss. */
+const month = computed(() => {
+  const p = current.value
+  if (!p) return null
+  const name = p.judgment.press
   const goal = goalFor(name)
-  const avg = press.judgment.speed.average
-  const width = 640
-  const height = 380
-  const left = 78
-  const right = 20
-  const top = 18
-  const bottom = 60
-  const maxValue = Math.max(...bars.map((b) => b.value), goal ?? 0, avg ?? 0, 1)
-  const step = maxValue > 5000 ? 1000 : 500
-  const yMax = Math.ceil((maxValue * 1.05) / step) * step
-  const y = (v: number) => top + (1 - v / yMax) * (height - top - bottom)
-  const slot = bars.length > 0 ? (width - left - right) / bars.length : 0
-  const ticks: { y: number; label: string }[] = []
-  for (let v = 0; v <= yMax; v += step) {
-    ticks.push({ y: y(v), label: v.toLocaleString('ja-JP') })
-  }
+  const mtd = monthToDateFor(props.series, name, props.view.date, goal)
+  const losses = props.series
+    .filter((r) => r.press === name && r.date <= props.view.date && r.lossRatePercent !== null)
+    .map((r) => r.lossRatePercent as number)
+  const sheetValues = props.series
+    .filter((r) => r.press === name && r.date <= props.view.date && r.sheetsPerMinute != null)
+    .map((r) => r.sheetsPerMinute as number)
   return {
-    width,
-    height,
-    left,
-    right,
-    top,
-    bottom,
-    ticks,
-    baseY: height - bottom,
-    bars: bars.map((b, i) => ({
-      x: left + i * slot + slot * 0.15,
-      y: y(b.value),
-      w: slot * 0.7,
-      h: height - bottom - y(b.value),
-      label: Math.round(b.value).toLocaleString('ja-JP'),
-      day: b.day,
-      dayX: left + i * slot + slot / 2,
-    })),
-    hasBudget: goal !== null,
-    budgetY: goal !== null ? y(goal) : 0,
-    hasAvg: avg !== null,
-    avgY: avg !== null ? y(avg) : 0,
+    goal,
+    avgSheets: sheetValues.length > 0 ? sheetValues.reduce((a, b) => a + b, 0) / sheetValues.length : null,
+    avgSpeed: mtd.days > 0 ? mtd.total / mtd.days : null,
+    percent: mtd.percent,
+    needed: mtd.needed,
+    remaining: mtd.remaining,
+    avgLoss: losses.length > 0 ? losses.reduce((a, b) => a + b, 0) / losses.length : null,
   }
-}
+})
 
-function formatPercent(value: number | null): string {
-  return value === null ? '—' : formatValue(value)
-}
+/** Reference rules: Area above/below the monthly average; Speed slower/faster; Loss higher/lower. Null when no data. */
+const areaUp = computed<boolean | null>(() => {
+  const r = current.value?.judgment.speed
+  if (!r || r.today === null || r.average === null) return null
+  return r.today >= r.average
+})
+const sheetsSlow = computed<boolean | null>(() => {
+  const today = current.value?.judgment.sheetsPerMinute ?? null
+  const avg = month.value?.avgSheets ?? null
+  if (today === null || avg === null) return null
+  return today < avg
+})
+const lossHigh = computed<boolean | null>(() => {
+  const r = current.value?.judgment.loss
+  if (!r || r.today === null || r.average === null) return null
+  return r.today > r.average
+})
 
-function formatInt(value: number | null): string {
+const sheetDiff = computed<number | null>(() => {
+  const today = current.value?.judgment.sheetsPerMinute ?? null
+  const avg = month.value?.avgSheets ?? null
+  return today === null || avg === null || avg === 0 ? null : ((today - avg) / avg) * 100
+})
+
+function fmtInt(value: number | null): string {
   return value === null ? '—' : Math.round(value).toLocaleString('ja-JP')
 }
-
-const pressRows = computed(() => props.view.presses)
-
-/** The press whose chart is enlarged, by name. Null when the pop-up is closed. */
-const enlarged = ref<string | null>(null)
-const enlargedPress = computed<PressView | null>(
-  () => props.view.presses.find((p) => p.judgment.press === enlarged.value) ?? null,
-)
-
-function onKey(event: KeyboardEvent): void {
-  if (event.key === 'Escape') enlarged.value = null
+function fmtSheets(value: number | null): string {
+  return value === null ? '—' : value.toFixed(1)
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+function fmtLoss(value: number | null): string {
+  return value === null ? '—' : value.toFixed(2)
+}
+function signed(value: number | null): string {
+  if (value === null) return '—'
+  return (value >= 0 ? '+' : '') + value.toFixed(1) + '%'
+}
+function barWidth(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '0%'
+  return Math.max(0, Math.min(100, value)).toFixed(1) + '%'
+}
+function chipClass(judgment: string): string {
+  if (judgment === 'good') return 'bg-emerald-100 text-emerald-800'
+  if (judgment === 'needs_attention') return 'bg-amber-100 text-amber-800'
+  if (judgment === 'to_be_checked') return 'bg-red-100 text-red-800'
+  return 'bg-gray-100 text-gray-700'
+}
+function resultText(today: number | null, average: number | null, diff: number | null, digits: number): string {
+  const f = (v: number | null) => (v === null ? '—' : digits === 0 ? fmtInt(v) : v.toFixed(digits))
+  return `${f(today)} ${t('dash.vsTodayText')} ${f(average)} · ${signed(diff)}`
+}
 </script>
 
 <template>
   <section class="space-y-4" :aria-label="t('compare.aria')">
-    <p class="text-xl text-slate-400">{{ view.date }} · {{ t('summary.updated', { time: view.updatedAt }) }}</p>
+    <header class="flex flex-wrap items-center gap-3">
+      <h2 class="flex items-center gap-2 text-3xl font-semibold text-gray-900">
+        <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="#1d1d1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="3 17 9 11 13 15 21 7" />
+          <polyline points="14 7 21 7 21 14" />
+        </svg>
+        {{ t('dash.heading') }}
+      </h2>
+      <label class="text-lg text-gray-500">
+        {{ t('dash.pressSelect') }}:
+        <select v-model="selected" class="ml-1 rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-lg text-gray-900" data-testid="press-select">
+          <option v-for="p in presses" :key="p.judgment.press" :value="p.judgment.press">{{ p.judgment.press }}</option>
+        </select>
+      </label>
+      <span class="ml-auto text-lg text-gray-500">{{ view.date }} · {{ t('summary.updated', { time: view.updatedAt }) }}</span>
+    </header>
 
-    <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-      <article
-        v-for="press in pressRows"
-        :key="press.judgment.press"
-        class="flex flex-col gap-4 rounded-xl border-2 p-4 shadow-sm"
-        :class="overallStyle(press.judgment.overall).cardClass"
-        :aria-label="t('card.production', { press: press.judgment.press })"
-        data-testid="press-card"
-      >
-        <header class="flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-4xl font-bold">{{ press.judgment.press }}</h2>
-          <JudgmentBadge :style="overallStyle(press.judgment.overall)" class="!text-xl" />
-        </header>
+    <p v-if="!current" class="rounded-xl border border-gray-200 bg-white p-6 text-2xl text-gray-600" data-testid="comparison-empty">
+      {{ t('compare.noComplete') }}
+    </p>
 
-        <p v-if="!press.judgment.hasTodayData" class="text-2xl font-semibold text-slate-300" data-testid="press-waiting">
-          {{ t('main.waiting') }}
-        </p>
-
-        <template v-else>
-          <p v-if="press.judgment.cautious" class="text-lg text-slate-300">{{ t('card.cautious') }}</p>
-
-          <!-- Three summary boxes: production, loss, month to date -->
-          <div class="grid grid-cols-1 gap-3">
-            <div class="rounded-xl border border-slate-600 bg-slate-900/40 p-4">
-              <p class="text-base text-slate-300">{{ t('dash.todayProd') }}</p>
-              <p class="text-5xl font-bold tabular-nums" data-testid="today-production">{{ formatInt(press.judgment.speed.today) }}</p>
-              <p class="mt-1 text-base text-slate-200">
-                {{ formatDiff(press.judgment.speed.diffPercent) }}
-                {{ t('dash.vsAvg', { value: formatInt(press.judgment.speed.average) }) }}
-              </p>
-              <JudgmentBadge :style="judgmentStyle(press.judgment.speed.judgment)" class="mt-2 !text-base" />
+    <template v-else>
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <!-- Today -->
+        <section class="rounded-2xl border border-gray-200 bg-white p-4" data-testid="today-panel">
+          <h3 class="flex items-baseline gap-2 text-xl font-semibold text-gray-900">
+            {{ t('dash.today') }} <small class="text-base font-normal text-gray-500">{{ t('dash.todaySub') }}</small>
+          </h3>
+          <p v-if="!current.judgment.hasTodayData" class="mt-3 text-gray-600">{{ t('main.waiting') }}</p>
+          <div v-else class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="rounded-xl bg-gray-50 p-3">
+              <div class="flex justify-between text-base text-gray-500"><span>{{ t('dash.todayProd') }}</span></div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtInt(current.judgment.speed.today) }} <span class="text-lg font-normal">m²/h</span></div>
+              <div class="text-base text-gray-500">{{ t('dash.vsAvg', { value: fmtInt(current.judgment.speed.average) }) }}</div>
+              <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(current.judgment.speed.average ? (current.judgment.speed.today ?? 0) / current.judgment.speed.average * 100 : null) }" /></div>
+              <span class="mt-2 inline-block rounded-full px-2 py-0.5 text-base font-medium" :class="chipClass(current.judgment.speed.judgment)">{{ t('judgment.' + current.judgment.speed.judgment) }}</span>
             </div>
-
-            <div class="rounded-xl border border-slate-600 bg-slate-900/40 p-4">
-              <p class="text-base text-slate-300">{{ t('dash.todayLoss') }}</p>
-              <p class="text-5xl font-bold tabular-nums" data-testid="today-loss">{{ formatPercent(press.judgment.loss.today) }}%</p>
-              <p class="mt-1 text-base text-slate-200">
-                {{ formatDiff(press.judgment.loss.diffPercent) }}
-                {{ t('dash.vsAvg', { value: formatPercent(press.judgment.loss.average) }) }}%
-              </p>
-              <JudgmentBadge :style="judgmentStyle(press.judgment.loss.judgment)" class="mt-2 !text-base" />
+            <div class="rounded-xl bg-gray-50 p-3" data-testid="sheet-speed">
+              <div class="text-base text-gray-500">{{ t('dash.speedSheets') }}</div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(current.judgment.sheetsPerMinute ?? null) }} <span class="text-lg font-normal">sheets/min</span></div>
+              <div class="text-base text-gray-500">{{ t('dash.speedSheetsSub') }}</div>
             </div>
-
-            <div class="rounded-xl border border-slate-600 bg-slate-900/40 p-4">
-              <p class="text-base text-slate-300">{{ t('dash.mtd') }}</p>
-              <p class="text-4xl font-bold tabular-nums" data-testid="month-to-date">
-                {{ monthToDate(press).days > 0 ? formatInt(monthToDate(press).total) : '—' }}
-              </p>
-              <p class="mt-1 text-base text-slate-200" v-if="monthToDate(press).percent !== null">
-                {{ t('dash.budgetRatio', {
-                  pct: formatPercent(monthToDate(press).percent),
-                  needed: monthToDate(press).needed === null ? '—' : formatInt(monthToDate(press).needed),
-                  days: monthToDate(press).remaining,
-                }) }}
-              </p>
+            <div class="rounded-xl bg-gray-50 p-3">
+              <div class="flex justify-between text-base text-gray-500"><span>{{ t('dash.todayLoss') }}</span></div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtLoss(current.judgment.loss.today) }} <span class="text-lg font-normal">%</span></div>
+              <div class="text-base text-gray-500">{{ t('dash.avgLoss') }}: {{ fmtLoss(current.judgment.loss.average) }}%</div>
+              <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(current.judgment.loss.average ? (current.judgment.loss.today ?? 0) / current.judgment.loss.average * 100 : null) }" /></div>
+              <span class="mt-2 inline-block rounded-full px-2 py-0.5 text-base font-medium" :class="chipClass(current.judgment.loss.judgment)">{{ t('judgment.' + current.judgment.loss.judgment) }}</span>
             </div>
           </div>
+        </section>
 
-          <!-- Comment -->
-          <div class="rounded-xl border border-slate-600 bg-slate-900/40 p-4">
-            <p class="text-base text-slate-300">{{ t('dash.comment') }}</p>
-            <p class="mt-2 text-2xl font-bold leading-snug" data-testid="speed-comment">
-              {{ press.comments.speed ?? t('card.noComment') }}
-            </p>
-            <p class="mt-2 text-xl font-semibold leading-snug text-slate-200" data-testid="loss-comment">
-              {{ press.comments.loss ?? t('card.noComment') }}
-            </p>
-          </div>
-
-          <!-- Daily production chart -->
-          <div v-if="chartFor(press).bars.length > 0" class="rounded-xl border border-slate-600 bg-slate-900/40 p-4" data-testid="press-chart">
-            <p class="text-base text-slate-300">{{ t('dash.chart') }}</p>
-            <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-200">
-              <span>■ {{ t('dash.legendDaily') }}</span>
-              <span v-if="goalFor(press.judgment.press) !== null">┅ {{ t('dash.legendBudget', { value: formatInt(goalFor(press.judgment.press)) }) }}</span>
-              <span v-if="press.judgment.speed.average !== null">━ {{ t('dash.legendAvg', { value: formatInt(press.judgment.speed.average) }) }}</span>
+        <!-- Month -->
+        <section class="rounded-2xl border border-gray-200 bg-white p-4" data-testid="month-panel">
+          <h3 class="flex items-baseline gap-2 text-xl font-semibold text-gray-900">
+            {{ t('dash.month') }} <small class="text-base font-normal text-gray-500">{{ t('dash.monthSub') }}</small>
+          </h3>
+          <div v-if="month" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="rounded-xl bg-gray-50 p-3">
+              <div class="text-base text-gray-500">{{ t('dash.avgProdMonth') }}</div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtInt(month.avgSpeed) }} <span class="text-lg font-normal">m²/h</span></div>
+              <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(month.percent) }" /></div>
+              <div class="mt-1 flex justify-between text-[11px] text-gray-500">
+                <span>{{ month.percent === null ? '—' : month.percent.toFixed(1) + '%' }}</span>
+                <span v-if="month.goal !== null">{{ t('dash.legendBudget', { value: fmtInt(month.goal) }) }}</span>
+              </div>
             </div>
-            <div class="mt-3 cursor-zoom-in rounded-lg hover:ring-2 hover:ring-blue-400" :title="t('dash.enlarge')" data-testid="chart-open" @click="enlarged = press.judgment.press">
-              <DailyChart v-if="chartFor(press).bars.length > 0" :chart="chartFor(press)" />
+            <div class="rounded-xl bg-gray-50 p-3" data-testid="month-sheets">
+              <div class="text-base text-gray-500">{{ t('dash.speedSheetsMonth') }}</div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(month.avgSheets) }} <span class="text-lg font-normal">sheets/min</span></div>
+              <div class="text-base text-gray-500">{{ t('dash.speedSheetsMonthSub') }}</div>
+            </div>
+            <div class="rounded-xl bg-gray-50 p-3">
+              <div class="text-base text-gray-500">{{ t('dash.avgLossMonth') }}</div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtLoss(month.avgLoss) }} <span class="text-lg font-normal">%</span></div>
+              <div class="mt-2 text-base text-gray-500">{{ t('summary.needed') }}: {{ fmtInt(month.needed) }} m²/h · {{ month.remaining ?? '—' }}</div>
             </div>
           </div>
-        </template>
-
-        <footer class="mt-auto text-sm text-slate-400">{{ t('card.updated', { time: view.updatedAt }) }}</footer>
-      </article>
-    </div>
-
-    <p v-if="view.presses.length === 0" class="text-2xl text-slate-300" data-testid="comparison-empty">{{ t('compare.noComplete') }}</p>
-
-    <!-- Enlarged chart: click outside, the × button, or Esc to close -->
-    <div
-      v-if="enlargedPress"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-      data-testid="chart-modal"
-      @click.self="enlarged = null"
-    >
-      <div class="w-full max-w-[96vw] rounded-xl border border-slate-600 bg-slate-900 p-6 shadow-2xl">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <p class="text-2xl font-bold">{{ enlargedPress.judgment.press }}</p>
-            <p class="text-base text-slate-300">{{ t('dash.chart') }}</p>
-          </div>
-          <button
-            type="button"
-            class="rounded-lg border border-slate-500 bg-slate-800 px-4 py-2 text-xl font-bold text-slate-100 hover:bg-slate-700"
-            :aria-label="t('dash.close')"
-            data-testid="chart-close"
-            @click="enlarged = null"
-          >×</button>
-        </div>
-        <div class="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-lg text-slate-100">
-          <span>■ {{ t('dash.legendDaily') }}</span>
-          <span v-if="goalFor(enlargedPress.judgment.press) !== null">┅ {{ t('dash.legendBudget', { value: formatInt(goalFor(enlargedPress.judgment.press)) }) }}</span>
-          <span v-if="enlargedPress.judgment.speed.average !== null">━ {{ t('dash.legendAvg', { value: formatInt(enlargedPress.judgment.speed.average) }) }}</span>
-        </div>
-        <DailyChart class="mt-4" :chart="chartFor(enlargedPress)" />
+        </section>
       </div>
-    </div>
+
+      <!-- Comparison -->
+      <section class="rounded-2xl border border-gray-200 bg-white p-4" data-testid="comparison-block">
+        <h3 class="text-xl font-semibold text-gray-900">{{ t('dash.compareTitle') }}</h3>
+        <p v-if="current.judgment.cautious" class="mt-1 text-lg text-amber-700">{{ t('card.cautious') }}</p>
+
+        <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
+          <div class="rounded-xl border border-gray-200 p-3">
+            <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              {{ t('dash.productionRow') }}
+              <span v-if="areaUp !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="areaUp ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'" data-testid="area-chip">{{ areaUp ? t('cmpRef.areaUp') : t('cmpRef.areaDown') }}</span>
+            </div>
+            <div class="mt-1 text-base text-gray-500" data-testid="production-result">{{ resultText(current.judgment.speed.today, current.judgment.speed.average, current.judgment.speed.diffPercent, 0) }}</div>
+          </div>
+          <p class="self-center text-xl text-gray-800" data-testid="area-comment">{{ areaUp === null ? t('card.noComment') : areaUp ? t('cmpRef.areaUpText') : t('cmpRef.areaDownText') }}</p>
+        </div>
+
+        <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
+          <div class="rounded-xl border border-gray-200 p-3">
+            <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              {{ t('dash.speedRow') }}
+              <span v-if="sheetsSlow !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="sheetsSlow ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'" data-testid="speed-chip">{{ sheetsSlow ? t('cmpRef.speedSlow') : t('cmpRef.speedFast') }}</span>
+            </div>
+            <div class="mt-1 text-base text-gray-500" data-testid="sheet-result">{{ fmtSheets(current.judgment.sheetsPerMinute ?? null) }} {{ t('dash.vsTodayText') }} {{ fmtSheets(month?.avgSheets ?? null) }} · {{ signed(sheetDiff) }}</div>
+          </div>
+          <p class="self-center text-xl text-gray-800" data-testid="speed-comment">{{ sheetsSlow === null ? t('card.noComment') : sheetsSlow ? t('cmpRef.speedSlowText') : t('cmpRef.speedFastText') }}</p>
+        </div>
+
+        <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[220px_1fr]">
+          <div class="rounded-xl border border-gray-200 p-3">
+            <div class="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+              {{ t('dash.lossRow') }}
+              <span v-if="lossHigh !== null" class="rounded-full px-2 py-0.5 text-base font-medium" :class="lossHigh ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'" data-testid="loss-chip">{{ lossHigh ? t('cmpRef.lossHigh') : t('cmpRef.lossLow') }}</span>
+            </div>
+            <div class="mt-1 text-base text-gray-500" data-testid="loss-result">{{ resultText(current.judgment.loss.today, current.judgment.loss.average, current.judgment.loss.diffPercent, 2) }}</div>
+          </div>
+          <p class="self-center text-xl text-gray-800" data-testid="loss-comment">{{ lossHigh === null ? t('card.noComment') : lossHigh ? t('cmpRef.lossHighText') : t('cmpRef.lossLowText') }}</p>
+        </div>
+
+      </section>
+    </template>
   </section>
 </template>

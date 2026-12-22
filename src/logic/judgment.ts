@@ -28,6 +28,8 @@ export interface PressJudgment {
   overall: OverallJudgment
   /** True when either metric has fewer valid days than the configured minimum. */
   cautious: boolean
+  /** Today's speed in sheets/min, weighted by production count. Null when not given. */
+  sheetsPerMinute?: number | null
 }
 
 /** Relative difference of today vs. average, in percent. Null when average is 0. */
@@ -123,5 +125,6 @@ export function judgePress(
     loss,
     overall: judgeOverall(speed.judgment, loss.judgment),
     cautious: speed.days < minDays || loss.days < minDays,
+    sheetsPerMinute: todayRecord?.sheetsPerMinute ?? null,
   }
 }

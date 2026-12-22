@@ -12,6 +12,8 @@ export interface DailyRecord {
   lossRatePercent: number | null
   /** Quantity produced that day (sheets, pieces, etc.). Reference only. */
   productionCount: number | null
+  /** Average speed in sheets/min, weighted by production count (daily file 平均速度). Null when not given. */
+  sheetsPerMinute?: number | null
   /**
    * Operating time in minutes, when the file provides it. Reference display and comment material only.
    * Optional so older records and tests still type-check.

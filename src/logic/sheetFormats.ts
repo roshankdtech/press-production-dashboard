@@ -134,6 +134,8 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
       section.find((r) => norm(r[1]).startsWith(norm('操業速度'))) ??
       section.find((r) => norm(r[1]).startsWith(norm('運転速度')))
     const lossRow = section.find((r) => norm(r[1]) === 'ロス(%)')
+    // 運転速度 (枚/分) is the monthly sheets/min row.
+    const sheetsRow = section.find((r) => norm(r[1]).startsWith(norm('運転速度')))
     // Operating time (分). Only some sections have this row; others get null.
     const operatingRow = section.find((r) => norm(r[1]) === norm('運転時間(分)'))
 
@@ -149,7 +151,8 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
       const speed = speedRow ? toNum(speedRow[column]) : null
       const loss = lossRow ? toNum(lossRow[column]) : null
       const operatingMinutes = operatingRow ? toNum(operatingRow[column]) : null
-      if (speed === null && loss === null && operatingMinutes === null) continue
+      const sheetsPerMinute = sheetsRow ? toNum(sheetsRow[column]) : null
+      if (speed === null && loss === null && operatingMinutes === null && sheetsPerMinute === null) continue
       records.push({
         date: `${year}-${month}-${pad(day)}`,
         press: item.name,
@@ -157,6 +160,7 @@ export function parseMonthlySheet(rows: Rows, mapping: PressMapping[], fileName:
         lossRatePercent: loss,
         productionCount: null,
         operatingMinutes,
+        sheetsPerMinute,
       })
     }
   }
@@ -199,7 +203,7 @@ export function parseDailySheet(
 
   // All rows of one press are added up for the day:
   // speed (m²/h) = Σ平米 ÷ Σ工数 (hours), loss = Σロス数 ÷ Σ通し数 × 100.
-  type Totals = { count: number; area: number; through: number; lossCount: number; hasLoss: boolean; operating: number | null }
+  type Totals = { count: number; area: number; through: number; lossCount: number; hasLoss: boolean; operating: number | null; sheetWeighted: number; sheetWeight: number }
   const totals = new Map<string, Totals>()
   for (const row of rows.slice(headerIndex + 1)) {
     const processName = norm(row[col.process])
@@ -210,10 +214,16 @@ export function parseDailySheet(
     const item = mapping.find((m) => dailyLabels(m).includes(processName))
     if (!item) continue
 
-    const t = totals.get(item.name) ?? { count: 0, area: 0, through: 0, lossCount: 0, hasLoss: false, operating: null }
+    const t = totals.get(item.name) ?? { count: 0, area: 0, through: 0, lossCount: 0, hasLoss: false, operating: null, sheetWeighted: 0, sheetWeight: 0 }
     t.count += count
     const area = col.area >= 0 ? toNum(row[col.area]) : null
     if (area !== null) t.area += area
+    // Sheets/min is weighted by production count (製造数), as the dashboard shows it.
+    const sheetSpeed = col.speed >= 0 ? toNum(row[col.speed]) : null
+    if (sheetSpeed !== null) {
+      t.sheetWeighted += sheetSpeed * count
+      t.sheetWeight += count
+    }
     const lossCount = col.lossCount >= 0 ? toNum(row[col.lossCount]) : null
     // Loss is only counted for rows that have a loss count. Loss rate = ロス数 ÷ 製造数 (requirements).
     if (lossCount !== null) {
@@ -238,6 +248,7 @@ export function parseDailySheet(
       lossRatePercent: t.hasLoss && t.through > 0 ? (t.lossCount / t.through) * 100 : null,
       productionCount: t.count,
       operatingMinutes: t.operating,
+      sheetsPerMinute: t.sheetWeight > 0 ? t.sheetWeighted / t.sheetWeight : null,
     })
   }
 

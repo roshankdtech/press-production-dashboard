@@ -20,7 +20,6 @@ import { currentUserId, signOut } from './logic/remoteAuth'
 import { loadEntries, saveEntry } from './logic/remoteHistory'
 import { clearStoredSettings, type ApiSettings } from './logic/settingsStore'
 import ComparisonTable from './components/ComparisonTable.vue'
-import SummaryPanel from './components/SummaryPanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import SettingsForm from './components/SettingsForm.vue'
 import { isStale, loadResults } from './logic/resultsFile'
@@ -137,6 +136,7 @@ const shownSeries = computed<DailyRecord[]>(() =>
           lossRatePercent: r.loss,
           productionCount: null,
           operatingMinutes: null,
+          sheetsPerMinute: r.sheets ?? null,
         })),
       ),
 )
@@ -586,8 +586,6 @@ onMounted(async () => {
           </p>
 
           <template v-if="shownView">
-            <SummaryPanel v-if="shownView.status !== 'no_data_today'" :view="shownView" :goals="shownGoals" :series="shownSeries" />
-
             <p
               v-if="shownView.status === 'no_data_today'"
               class="rounded-xl bg-white p-6 text-center text-lg text-gray-700 shadow-sm"

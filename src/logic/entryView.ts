@@ -28,6 +28,7 @@ export function viewFromEntry(entry: HistoryEntry): DashboardView {
       },
       overall: p.overall,
       cautious: false,
+      sheetsPerMinute: p.sheetSpeedToday ?? null,
     },
     comments: {
       ...(p.speedComment ? { speed: p.speedComment } : {}),

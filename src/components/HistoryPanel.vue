@@ -2,10 +2,8 @@
 import { t } from '../logic/i18n'
 import { computed, ref } from 'vue'
 import type { HistoryEntry, HistoryPress } from '../logic/historyStore'
-import { comparisonCsv } from '../logic/historyStore'
+import { comparisonCsv, resultWords } from '../logic/historyStore'
 import { formatDiff, formatValue } from '../logic/format'
-import { judgmentStyle } from '../logic/judgmentStyle'
-import JudgmentBadge from './JudgmentBadge.vue'
 
 const props = defineProps<{ entries: HistoryEntry[] }>()
 
@@ -44,14 +42,29 @@ function isComplete(p: HistoryPress): boolean {
 interface Row {
   date: string
   press: HistoryPress
+  words: ReturnType<typeof resultWords>
 }
 
 const rows = computed<Row[]>(() =>
-  shownEntries.value.flatMap((e) => e.presses.filter(isComplete).map((press) => ({ date: e.date, press }))),
+  shownEntries.value.flatMap((e) =>
+    e.presses.filter(isComplete).map((press) => ({ date: e.date, press, words: resultWords(press, e.date) })),
+  ),
 )
 
 function intText(value: number | null): string {
   return value === null ? '—' : Math.round(value).toLocaleString('ja-JP')
+}
+function oneDecimal(value: number | null): string {
+  return value === null ? '—' : value.toFixed(1)
+}
+function areaWord(up: boolean | null): string {
+  return up === null ? '—' : up ? t('cmpRef.areaUp') : t('cmpRef.areaDown')
+}
+function speedWord(slow: boolean | null): string {
+  return slow === null ? '—' : slow ? t('cmpRef.speedSlow') : t('cmpRef.speedFast')
+}
+function lossWord(high: boolean | null): string {
+  return high === null ? '—' : high ? t('cmpRef.lossHigh') : t('cmpRef.lossLow')
 }
 
 function exportCsv() {
@@ -124,13 +137,17 @@ function exportCsv() {
     <p v-else-if="rows.length === 0" class="mt-4 text-sm text-slate-300" data-testid="history-empty">{{ t('history.noMatch') }}</p>
 
     <div v-else class="mt-3 overflow-x-auto">
-      <table class="min-w-full whitespace-nowrap text-left text-sm" data-testid="history-table">
+      <table class="min-w-full whitespace-nowrap text-left text-lg" data-testid="history-table">
         <thead class="border-b border-slate-600 text-slate-300">
           <tr>
             <th class="py-2 pr-4 font-semibold">{{ t('history.dateCol') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('compare.press') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('dash.todayProd') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('dash.avgProd') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
+            <th class="py-2 pr-6 font-semibold">{{ t('compare.result') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.speedSheets') }}</th>
+            <th class="py-2 pr-4 font-semibold">{{ t('dash.speedSheetsMonth') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('metric.diff') }}</th>
             <th class="py-2 pr-6 font-semibold">{{ t('compare.result') }}</th>
             <th class="py-2 pr-4 font-semibold">{{ t('dash.todayLoss') }}</th>
@@ -146,15 +163,15 @@ function exportCsv() {
             <td class="py-2 pr-4 tabular-nums">{{ intText(row.press.speedToday) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ intText(row.press.speedAverage) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.speedDiffPercent) }}</td>
-            <td class="py-2 pr-6">
-              <JudgmentBadge :style="judgmentStyle(row.press.speedJudgment)" />
-            </td>
+            <td class="py-2 pr-6">{{ areaWord(row.words.areaUp) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ oneDecimal(row.press.sheetSpeedToday ?? null) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ oneDecimal(row.words.sheetsAverage) }}</td>
+            <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.words.sheetsDiffPercent) }}</td>
+            <td class="py-2 pr-6">{{ speedWord(row.words.speedSlow) }}</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.lossToday) }}%</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatValue(row.press.lossAverage) }}%</td>
             <td class="py-2 pr-4 tabular-nums">{{ formatDiff(row.press.lossDiffPercent) }}</td>
-            <td class="py-2">
-              <JudgmentBadge :style="judgmentStyle(row.press.lossJudgment)" />
-            </td>
+            <td class="py-2">{{ lossWord(row.words.lossHigh) }}</td>
           </tr>
         </tbody>
       </table>

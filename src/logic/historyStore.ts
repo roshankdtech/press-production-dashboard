@@ -16,7 +16,9 @@ export interface HistoryPress {
   goalSpeed?: number | null
   goalLoss?: number | null
   /** The month's daily values for this press (monthly sheet), used for the chart and month to date. */
-  monthSeries?: { date: string; speed: number | null; loss: number | null }[]
+  monthSeries?: { date: string; speed: number | null; loss: number | null; sheets?: number | null }[]
+  /** Today's speed in sheets/min (weighted by production count). */
+  sheetSpeedToday?: number | null
   overall: OverallJudgment
   speedToday: number | null
   speedAverage: number | null
@@ -64,9 +66,10 @@ export function entryFromView(view: DashboardView, savedAt: string, extras?: Sav
       goalLoss: extras?.goals.find((g) => g.press === p.judgment.press)?.loss ?? null,
       monthSeries: (extras?.series ?? [])
         .filter((r) => r.press === p.judgment.press)
-        .map((r) => ({ date: r.date, speed: r.speed, loss: r.lossRatePercent })),
+        .map((r) => ({ date: r.date, speed: r.speed, loss: r.lossRatePercent, sheets: r.sheetsPerMinute ?? null })),
       overall: p.judgment.overall,
       speedToday: p.judgment.speed.today,
+      sheetSpeedToday: p.judgment.sheetsPerMinute ?? null,
       speedAverage: p.judgment.speed.average,
       speedDiffPercent: p.judgment.speed.diffPercent,
       speedJudgment: p.judgment.speed.judgment,
@@ -188,15 +191,6 @@ export function historyToCsv(entries: HistoryEntry[]): string {
   return lines.join('\n')
 }
 
-/** Japanese words for the judgments in the CSV file, independent of the screen language. */
-const JUDGMENT_JA: Record<string, string> = {
-  good: '良好',
-  on_par: '平均なみ',
-  needs_attention: '注意',
-  to_be_checked: '要確認',
-  data_under_review: 'データ確認中',
-}
-
 function round2(value: number | null): number | null {
   return value === null ? null : Math.round(value * 100) / 100
 }
@@ -205,34 +199,75 @@ function round2(value: number | null): number | null {
  * CSV of the comparisons shown on the screen: one line per complete speed and loss comparison,
  * with Japanese headings and no press names. Use a BOM when writing the file so Excel reads Japanese.
  */
+/** Monthly average of sheets/min up to and including `date`, from the saved month series. */
+export function sheetsAverageOf(p: HistoryPress, date: string): number | null {
+  const values = (p.monthSeries ?? [])
+    .filter((r) => r.date <= date && r.sheets !== null && r.sheets !== undefined)
+    .map((r) => r.sheets as number)
+  return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : null
+}
+
+/** Percent difference of today's value from the average, or null. */
+export function diffPercentOf(today: number | null, average: number | null): number | null {
+  return today === null || average === null || average === 0 ? null : ((today - average) / average) * 100
+}
+
+/** Reference result words for one saved press: Area above/below, Speed slower/faster, Loss higher/lower. */
+export function resultWords(p: HistoryPress, date: string) {
+  const sheetsAverage = sheetsAverageOf(p, date)
+  const sheetsToday = p.sheetSpeedToday ?? null
+  return {
+    sheetsAverage,
+    sheetsDiffPercent: diffPercentOf(sheetsToday, sheetsAverage),
+    areaUp: p.speedToday !== null && p.speedAverage !== null ? p.speedToday >= p.speedAverage : null,
+    speedSlow: sheetsToday !== null && sheetsAverage !== null ? sheetsToday < sheetsAverage : null,
+    lossHigh: p.lossToday !== null && p.lossAverage !== null ? p.lossToday > p.lossAverage : null,
+  }
+}
+
+const AREA_JA = { up: '上回っています', down: '下回っています' }
+const SPEED_JA = { slow: '遅め', fast: '速め' }
+const LOSS_JA = { high: '多め', low: '少なめ' }
+
 export function comparisonCsv(entries: HistoryEntry[]): string {
   const header = [
     '日付',
-    'スピード 本日 (m/分)',
-    'スピード 月平均 (m/分)',
+    '号機',
+    '平米 本日 (m²/h)',
+    '平米 月平均 (m²/h)',
+    '平米 差 (%)',
+    '平米 結果',
+    'スピード 本日 (枚/分)',
+    'スピード 月平均 (枚/分)',
     'スピード 差 (%)',
-    'スピード 判定',
+    'スピード 結果',
     'ロス 本日 (%)',
     'ロス 月平均 (%)',
     'ロス 差 (%)',
-    'ロス 判定',
+    'ロス 結果',
     '保存日時',
   ]
   const lines: string[] = [header.map(csvCell).join(',')]
   for (const entry of entries) {
     for (const p of entry.presses) {
       if (p.speedToday === null || p.speedAverage === null || p.lossToday === null || p.lossAverage === null) continue
+      const w = resultWords(p, entry.date)
       lines.push(
         [
           entry.date,
+          p.press,
           round2(p.speedToday),
           round2(p.speedAverage),
           round2(p.speedDiffPercent),
-          JUDGMENT_JA[p.speedJudgment] ?? p.speedJudgment,
+          w.areaUp === null ? null : w.areaUp ? AREA_JA.up : AREA_JA.down,
+          round2(p.sheetSpeedToday ?? null),
+          round2(w.sheetsAverage),
+          round2(w.sheetsDiffPercent),
+          w.speedSlow === null ? null : w.speedSlow ? SPEED_JA.slow : SPEED_JA.fast,
           round2(p.lossToday),
           round2(p.lossAverage),
           round2(p.lossDiffPercent),
-          JUDGMENT_JA[p.lossJudgment] ?? p.lossJudgment,
+          w.lossHigh === null ? null : w.lossHigh ? LOSS_JA.high : LOSS_JA.low,
           entry.savedAt.replace('T', ' ').slice(0, 16),
         ]
           .map(csvCell)

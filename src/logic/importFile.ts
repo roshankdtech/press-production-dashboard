@@ -182,18 +182,24 @@ function rowsToObjects(rows: Rows): Record<string, unknown>[] {
  * The monthly sheet to use: the sheet with the latest month in the workbook (for example "2026.12"),
  * not the sheet whose name is last. Falls back to the last sheet when no sheet has a month.
  */
-export function pickSheet(workbook: XLSX.WorkBook, _now: Date): string | null {
-  let best: { name: string; month: string } | null = null
+/**
+ * Picks the month sheet to read: the latest month that has readable press data.
+ * Template sheets for future months (no press rows yet) are skipped.
+ */
+export function pickSheet(workbook: XLSX.WorkBook, mapping: PressMapping[]): string | null {
+  const candidates: { name: string; month: string; rows: Cell[][] }[] = []
   for (const name of workbook.SheetNames) {
     const sheet = workbook.Sheets[name]
     if (!sheet) continue
     const rows = XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, defval: null, raw: true })
     const month = monthOfSheet(rows)
-    if (month !== null && (best === null || month > best.month)) {
-      best = { name, month }
-    }
+    if (month !== null) candidates.push({ name, month, rows })
   }
-  return best?.name ?? workbook.SheetNames[workbook.SheetNames.length - 1] ?? null
+  candidates.sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0))
+  for (const c of candidates) {
+    if (parseMonthlySheet(c.rows, mapping, '').records.length > 0) return c.name
+  }
+  return workbook.SheetNames[workbook.SheetNames.length - 1] ?? null
 }
 
 /** Reads a CSV or Excel file selected by the user, detecting its layout. */
@@ -206,7 +212,7 @@ export async function parseFile(file: File, options: ParseOptions): Promise<Impo
       rows = (Papa.parse<string[]>(text, { header: false, skipEmptyLines: false }).data ?? []) as Rows
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-      const sheetName = pickSheet(workbook, new Date())
+      const sheetName = pickSheet(workbook, options.pressMapping)
       const sheet = sheetName ? workbook.Sheets[sheetName] : undefined
       if (!sheet) {
         return { fileName: file.name, records: [], errors: ['The workbook has no sheets.'] }

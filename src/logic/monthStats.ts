@@ -10,7 +10,7 @@ export function barsFor(
   date: string,
 ): { date: string; day: number; value: number }[] {
   return series
-    .filter((r) => r.press === press && r.speed !== null && r.date < date)
+    .filter((r) => r.press === press && r.speed !== null && r.date <= date)
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map((r) => ({ date: r.date, day: Number(r.date.slice(8, 10)), value: r.speed as number }))
 }
