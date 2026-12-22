@@ -41,6 +41,7 @@ const month = computed(() => {
     .map((r) => r.sheetsPerMinute as number)
   return {
     goal,
+    days: mtd.days,
     avgSheets: sheetValues.length > 0 ? sheetValues.reduce((a, b) => a + b, 0) / sheetValues.length : null,
     avgSpeed: mtd.days > 0 ? mtd.total / mtd.days : null,
     percent: mtd.percent,
@@ -68,6 +69,17 @@ const lossHigh = computed<boolean | null>(() => {
   return r.today > r.average
 })
 
+/**
+ * Display only: the date one day before today's system date (the production day shown in the table).
+ * The calculations still use the report date.
+ */
+const displayIso = computed(() => {
+  const d = new Date()
+  d.setDate(d.getDate() - 1)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+})
+
 const sheetDiff = computed<number | null>(() => {
   const today = current.value?.judgment.sheetsPerMinute ?? null
   const avg = month.value?.avgSheets ?? null
@@ -91,12 +103,6 @@ function barWidth(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '0%'
   return Math.max(0, Math.min(100, value)).toFixed(1) + '%'
 }
-function chipClass(judgment: string): string {
-  if (judgment === 'good') return 'bg-emerald-100 text-emerald-800'
-  if (judgment === 'needs_attention') return 'bg-amber-100 text-amber-800'
-  if (judgment === 'to_be_checked') return 'bg-red-100 text-red-800'
-  return 'bg-gray-100 text-gray-700'
-}
 function resultText(today: number | null, average: number | null, diff: number | null, digits: number): string {
   const f = (v: number | null) => (v === null ? '—' : digits === 0 ? fmtInt(v) : v.toFixed(digits))
   return `${f(today)} ${t('dash.vsTodayText')} ${f(average)} · ${signed(diff)}`
@@ -119,7 +125,7 @@ function resultText(today: number | null, average: number | null, diff: number |
           <option v-for="p in presses" :key="p.judgment.press" :value="p.judgment.press">{{ p.judgment.press }}</option>
         </select>
       </label>
-      <span class="ml-auto text-lg text-gray-500">{{ view.date }} · {{ t('summary.updated', { time: view.updatedAt }) }}</span>
+      <span class="ml-auto text-lg text-gray-500">{{ displayIso }} · {{ t('summary.updated', { time: view.updatedAt }) }}</span>
     </header>
 
     <p v-if="!current" class="rounded-xl border border-gray-200 bg-white p-6 text-2xl text-gray-600" data-testid="comparison-empty">
@@ -140,28 +146,21 @@ function resultText(today: number | null, average: number | null, diff: number |
               <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtInt(current.judgment.speed.today) }} <span class="text-lg font-normal">m²/h</span></div>
               <div class="text-base text-gray-500">{{ t('dash.vsAvg', { value: fmtInt(current.judgment.speed.average) }) }}</div>
               <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(current.judgment.speed.average ? (current.judgment.speed.today ?? 0) / current.judgment.speed.average * 100 : null) }" /></div>
-              <span class="mt-2 inline-block rounded-full px-2 py-0.5 text-base font-medium" :class="chipClass(current.judgment.speed.judgment)">{{ t('judgment.' + current.judgment.speed.judgment) }}</span>
             </div>
             <div class="rounded-xl bg-gray-50 p-3" data-testid="sheet-speed">
               <div class="text-base text-gray-500">{{ t('dash.speedSheets') }}</div>
-              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(current.judgment.sheetsPerMinute ?? null) }} <span class="text-lg font-normal">sheets/min</span></div>
-              <div class="text-base text-gray-500">{{ t('dash.speedSheetsSub') }}</div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(current.judgment.sheetsPerMinute ?? null) }} <span class="text-lg font-normal">{{ t('unit.sheetsMin') }}</span></div>
             </div>
             <div class="rounded-xl bg-gray-50 p-3">
               <div class="flex justify-between text-base text-gray-500"><span>{{ t('dash.todayLoss') }}</span></div>
               <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtLoss(current.judgment.loss.today) }} <span class="text-lg font-normal">%</span></div>
-              <div class="text-base text-gray-500">{{ t('dash.avgLoss') }}: {{ fmtLoss(current.judgment.loss.average) }}%</div>
-              <div class="mt-2 h-1.5 overflow-hidden rounded bg-gray-200"><i class="block h-full bg-teal-500" :style="{ width: barWidth(current.judgment.loss.average ? (current.judgment.loss.today ?? 0) / current.judgment.loss.average * 100 : null) }" /></div>
-              <span class="mt-2 inline-block rounded-full px-2 py-0.5 text-base font-medium" :class="chipClass(current.judgment.loss.judgment)">{{ t('judgment.' + current.judgment.loss.judgment) }}</span>
             </div>
           </div>
         </section>
 
         <!-- Month -->
         <section class="rounded-2xl border border-gray-200 bg-white p-4" data-testid="month-panel">
-          <h3 class="flex items-baseline gap-2 text-xl font-semibold text-gray-900">
-            {{ t('dash.month') }} <small class="text-base font-normal text-gray-500">{{ t('dash.monthSub') }}</small>
-          </h3>
+          <p class="mt-1 text-xl font-semibold text-gray-900" data-testid="mtd-upto">{{ t('dash.mtdUpTo') }}</p>
           <div v-if="month" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div class="rounded-xl bg-gray-50 p-3">
               <div class="text-base text-gray-500">{{ t('dash.avgProdMonth') }}</div>
@@ -174,7 +173,7 @@ function resultText(today: number | null, average: number | null, diff: number |
             </div>
             <div class="rounded-xl bg-gray-50 p-3" data-testid="month-sheets">
               <div class="text-base text-gray-500">{{ t('dash.speedSheetsMonth') }}</div>
-              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(month.avgSheets) }} <span class="text-lg font-normal">sheets/min</span></div>
+              <div class="mt-1 text-4xl font-semibold text-gray-900">{{ fmtSheets(month.avgSheets) }} <span class="text-lg font-normal">{{ t('unit.sheetsMin') }}</span></div>
               <div class="text-base text-gray-500">{{ t('dash.speedSheetsMonthSub') }}</div>
             </div>
             <div class="rounded-xl bg-gray-50 p-3">
